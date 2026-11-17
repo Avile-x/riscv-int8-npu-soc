@@ -24,6 +24,22 @@ module pe_ws (
     assign product_ext = {{16{product[15]}}, product};
 
     always_ff @(posedge clk) begin
+        `ifndef SYNTHESIS
+        if (!rst) begin
+            assert (!(weight_we && pipe_en))
+                else $fatal(
+                    1,
+                    "PE_RTL_ASSERT_FAIL reason=weight_we_and_pipe_en weight_we=%0b pipe_en=%0b",
+                    weight_we, pipe_en
+                );
+            assert (act_valid_in == psum_valid_in)
+                else $fatal(
+                    1,
+                    "PE_RTL_ASSERT_FAIL reason=valid_mismatch act_valid=%0b psum_valid=%0b",
+                    act_valid_in, psum_valid_in
+                );
+        end
+        `endif
         if (rst) begin
             weight_q       <= '0;
             act_out        <= '0;

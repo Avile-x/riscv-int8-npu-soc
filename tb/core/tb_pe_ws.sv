@@ -277,6 +277,8 @@ module tb_pe_ws;
         if ($test$plusargs("inject_act_only")) begin
             run_cycle(1'b1, 1'b0, 1'b0, 8'h00, 8'h00, 1'b0, 32'sd0, 1'b0);
             drive(1'b0, 1'b1, 1'b0, 8'h05, 8'h01, 1'b1, 32'sd0, 1'b0);
+            @(posedge clk); #1;
+            $display("PE_FAIL reason=rtl_assertion_missing injection=act_only");
             check_protocol();
             $display("PE_FAIL reason=act_only_not_detected");
             $fatal(1, "act-only valid mismatch not detected");
@@ -284,6 +286,8 @@ module tb_pe_ws;
         if ($test$plusargs("inject_psum_only")) begin
             run_cycle(1'b1, 1'b0, 1'b0, 8'h00, 8'h00, 1'b0, 32'sd0, 1'b0);
             drive(1'b0, 1'b1, 1'b0, 8'h05, 8'h01, 1'b0, 32'sd0, 1'b1);
+            @(posedge clk); #1;
+            $display("PE_FAIL reason=rtl_assertion_missing injection=psum_only");
             check_protocol();
             $display("PE_FAIL reason=psum_only_not_detected");
             $fatal(1, "psum-only valid mismatch not detected");
@@ -291,6 +295,8 @@ module tb_pe_ws;
         if ($test$plusargs("inject_illegal_control")) begin
             run_cycle(1'b1, 1'b0, 1'b0, 8'h00, 8'h00, 1'b0, 32'sd0, 1'b0);
             drive(1'b0, 1'b1, 1'b1, 8'h05, 8'h01, 1'b0, 32'sd0, 1'b0);
+            @(posedge clk); #1;
+            $display("PE_FAIL reason=rtl_assertion_missing injection=illegal_control");
             check_protocol();
             $display("PE_FAIL reason=illegal_control_not_detected");
             $fatal(1, "weight_we/pipe_en overlap not detected");

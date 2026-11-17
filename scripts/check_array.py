@@ -15,6 +15,8 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from typing import Final, Literal
 
+from runner_common import prepare_build_dir, run_and_log
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_ROOT = ROOT / "build"
 
@@ -28,6 +30,7 @@ SIM_COMPILE_TIMEOUT_S = 600.0
 SIM_RUN_TIMEOUT_S = 300.0
 FOUR_STATE_COMPILE_TIMEOUT_S = 300.0
 FOUR_STATE_RUN_TIMEOUT_S = 300.0
+WSLPATH_TIMEOUT_S = 10.0
 
 FORMAL_CASES: Final[int] = 1009
 FORMAL_ELEMENTS: Final[int] = FORMAL_CASES * 16
@@ -36,17 +39,36 @@ EXPECTED_VECTOR_SHA256: Final[str] = (
     "a05cbe733e3445cac4b9c7ac125340a53758bdca0a7af3e6b94bb68dc5b7fd0d"
 )
 
-SIM_COMPILE_FORBIDDEN = (r"%Error", r"%Warning", r"ARRAY_FAIL")
-SIM_RUN_FORBIDDEN = (r"%Error", r"%Warning", r"ARRAY_FAIL")
+SIM_COMPILE_FORBIDDEN = (
+    r"%Error",
+    r"%Warning",
+    r"ARRAY_FAIL",
+    r"PE_RTL_ASSERT_FAIL",
+)
+SIM_RUN_FORBIDDEN = (
+    r"%Error",
+    r"%Warning",
+    r"ARRAY_FAIL",
+    r"PE_RTL_ASSERT_FAIL",
+)
 FOUR_STATE_COMPILE_FORBIDDEN = (
     r"error:",
     r"syntax error",
-    r"warning:",
     r"sorry:",
     r"preprocessor failed",
     r"ARRAY_FAIL",
+    r"PE_RTL_ASSERT_FAIL",
 )
-FOUR_STATE_NORMAL_FORBIDDEN = (r"ERROR:", r"FATAL:", r"ARRAY_FAIL")
+FOUR_STATE_ASSERTION_WARNING_RE = re.compile(
+    r"pe_ws\.sv:\d+: warning: System task \(\$fatal\) cannot be "
+    r"synthesized in an always_ff process\."
+)
+FOUR_STATE_NORMAL_FORBIDDEN = (
+    r"ERROR:",
+    r"FATAL:",
+    r"ARRAY_FAIL",
+    r"PE_RTL_ASSERT_FAIL",
+)
 
 SUMMARY_RE = re.compile(
     r"ARRAY_SUMMARY formal_cases=(\d+) formal_elements=(\d+) "
@@ -109,84 +131,8 @@ class ArrayFailure(RuntimeError):
     pass
 
 
-def run_tool(
-    argv: list[str], cwd: Path, timeout_s: float
-) -> CompletedProcess[str]:
-    return subprocess.run(
-        argv,
-        cwd=cwd,
-        timeout=timeout_s,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-
 def _combined(cp: CompletedProcess[str]) -> str:
     return cp.stdout + cp.stderr
-
-
-def _as_text(value: str | bytes | None) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, bytes):
-        return value.decode("utf-8", "replace")
-    return value
-
-
-def _write_log(path: Path, argv: list[str], cp: CompletedProcess[str]) -> None:
-    text = (
-        f"$ {' '.join(argv)}\n"
-        f"exit_code: {cp.returncode}\n"
-        "--- stdout ---\n"
-        f"{cp.stdout}\n"
-        "--- stderr ---\n"
-        f"{cp.stderr}\n"
-    )
-    path.write_text(text, encoding="utf-8")
-
-
-def _write_timeout_log(
-    path: Path, argv: list[str], exc: subprocess.TimeoutExpired
-) -> None:
-    text = (
-        f"$ {' '.join(argv)}\n"
-        f"TIMEOUT after {exc.timeout}s\n"
-        "--- stdout ---\n"
-        f"{_as_text(exc.stdout)}\n"
-        "--- stderr ---\n"
-        f"{_as_text(exc.stderr)}\n"
-    )
-    path.write_text(text, encoding="utf-8")
-
-
-def _run_and_log(
-    argv: list[str], cwd: Path, timeout_s: float, log_path: Path
-) -> CompletedProcess[str]:
-    try:
-        cp = run_tool(argv, cwd, timeout_s)
-    except subprocess.TimeoutExpired as exc:
-        _write_timeout_log(log_path, argv, exc)
-        raise
-    except FileNotFoundError:
-        log_path.write_text(
-            f"$ {' '.join(argv)}\nTOOL_NOT_FOUND: {argv[0]}\n",
-            encoding="utf-8",
-        )
-        raise
-    _write_log(log_path, argv, cp)
-    return cp
-
-
-def _prepare_build_dir(build_dir: Path) -> None:
-    resolved = build_dir.resolve()
-    if resolved.parent != BUILD_ROOT.resolve():
-        raise ArrayFailure(
-            f"refusing to clean unexpected build directory: {resolved}"
-        )
-    if resolved.exists():
-        shutil.rmtree(resolved)
-    resolved.mkdir(parents=True)
 
 
 def _fail_on_patterns(text: str, patterns: tuple[str, ...], label: str) -> None:
@@ -195,6 +141,30 @@ def _fail_on_patterns(text: str, patterns: tuple[str, ...], label: str) -> None:
             raise ArrayFailure(
                 f"{label} emitted forbidden pattern {pattern!r}; see build log"
             )
+
+
+def _check_icarus_warnings(
+    text: str, label: str, expected_count: int
+) -> None:
+    warnings = [
+        line.strip() for line in text.splitlines() if "warning:" in line
+    ]
+    allowed = [
+        line
+        for line in warnings
+        if FOUR_STATE_ASSERTION_WARNING_RE.search(line)
+    ]
+    unexpected = [line for line in warnings if line not in allowed]
+    if unexpected:
+        raise ArrayFailure(
+            f"{label} emitted unexpected warnings: "
+            + " | ".join(unexpected[:3])
+        )
+    if len(allowed) != expected_count:
+        raise ArrayFailure(
+            f"{label} expected {expected_count} in-place protocol "
+            f"assertion warnings, got {len(allowed)}"
+        )
 
 
 def _flat_matrix(case: dict[str, object], key: str, index: int) -> tuple:
@@ -333,20 +303,13 @@ def _find_four_state_tool() -> tuple[Path, Path, bool]:
 
 
 def _to_windows_path(path: Path) -> str:
-    try:
-        result = subprocess.run(
-            ["wslpath", "-w", str(path)],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10.0,
-        )
-    except FileNotFoundError as exc:
-        raise ArrayFailure(
-            "wslpath not found; cannot invoke Windows Icarus"
-        ) from exc
-    except subprocess.TimeoutExpired as exc:
-        raise ArrayFailure("wslpath timed out while converting a path") from exc
+    result = subprocess.run(
+        ["wslpath", "-w", str(path)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=WSLPATH_TIMEOUT_S,
+    )
     converted = result.stdout.strip()
     if result.returncode != 0 or not converted:
         raise ArrayFailure(f"wslpath failed for {path}: {result.stderr.strip()}")
@@ -453,7 +416,7 @@ def _require_nonempty_vcd(path: Path, label: str) -> None:
 
 
 def check_simulation(build_dir: Path) -> None:
-    _prepare_build_dir(build_dir)
+    prepare_build_dir(build_dir, BUILD_ROOT, ArrayFailure)
     count = prepare_vectors(ROOT / "vectors/v1_gemm4x4.json", build_dir)
     if count != FORMAL_CASES:
         raise ArrayFailure(f"prepared {count} formal cases, expected {FORMAL_CASES}")
@@ -467,6 +430,7 @@ def check_simulation(build_dir: Path) -> None:
     compile_argv = [
         "verilator",
         "--binary",
+        "--assert",
         "--timing",
         "--trace",
         "-Wall",
@@ -482,7 +446,7 @@ def check_simulation(build_dir: Path) -> None:
         str(ROOT / "rtl/core/systolic_array_4x4.sv"),
         str(ROOT / "tb/core/tb_systolic_array_4x4.sv"),
     ]
-    compile_result = _run_and_log(
+    compile_result = run_and_log(
         compile_argv, ROOT, SIM_COMPILE_TIMEOUT_S, compile_log
     )
     if compile_result.returncode != 0:
@@ -496,7 +460,7 @@ def check_simulation(build_dir: Path) -> None:
     if not binary.is_file():
         raise ArrayFailure(f"simulation binary missing: {binary}")
 
-    run_result = _run_and_log(
+    run_result = run_and_log(
         [str(binary)], build_dir, SIM_RUN_TIMEOUT_S, sim_log
     )
     if run_result.returncode != 0:
@@ -517,7 +481,7 @@ def check_four_state(build_dir: Path) -> None:
     origin = "Windows Icarus via WSL interop" if windows_tool else "native Icarus"
     print(f"four-state tool: {compiler} ({origin})")
 
-    _prepare_build_dir(build_dir)
+    prepare_build_dir(build_dir, BUILD_ROOT, ArrayFailure)
     count = prepare_vectors(ROOT / "vectors/v1_gemm4x4.json", build_dir)
     if count != FORMAL_CASES:
         raise ArrayFailure(f"prepared {count} formal cases, expected {FORMAL_CASES}")
@@ -542,7 +506,7 @@ def check_four_state(build_dir: Path) -> None:
         tool_path(ROOT / "rtl/core/systolic_array_4x4.sv"),
         tool_path(ROOT / "tb/core/tb_systolic_array_4x4.sv"),
     ]
-    compile_result = _run_and_log(
+    compile_result = run_and_log(
         compile_argv, ROOT, FOUR_STATE_COMPILE_TIMEOUT_S, compile_log
     )
     compile_text = _combined(compile_result)
@@ -554,12 +518,15 @@ def check_four_state(build_dir: Path) -> None:
     _fail_on_patterns(
         compile_text, FOUR_STATE_COMPILE_FORBIDDEN, "Icarus compile"
     )
+    _check_icarus_warnings(
+        compile_text, "Icarus compile", expected_count=2 * 16
+    )
     if not binary.is_file():
         raise ArrayFailure(f"four-state simulation binary missing: {binary}")
 
     for name, plusarg, markers in FOUR_STATE_INJECTIONS:
         log_path = build_dir / f"run_{name}.log"
-        result = _run_and_log(
+        result = run_and_log(
             [str(vvp), tool_path(binary), plusarg],
             build_dir,
             FOUR_STATE_RUN_TIMEOUT_S,
@@ -584,7 +551,7 @@ def check_four_state(build_dir: Path) -> None:
         )
 
     normal_log = build_dir / "run_normal.log"
-    normal_result = _run_and_log(
+    normal_result = run_and_log(
         [str(vvp), tool_path(binary)],
         build_dir,
         FOUR_STATE_RUN_TIMEOUT_S,

@@ -477,9 +477,11 @@ module tb_systolic_array_4x4;
                 end
             end
 `ifndef VERILATOR
+            // Boundary PE: no downstream PE consumes these outputs, so the
+            // fatal in-place protocol assertions cannot preempt this check.
             if (inject_pe_timing && s == 1) begin
-                force dut.g_row[0].g_col[0].u_pe.act_valid_out = 1'b1;
-                force dut.g_row[0].g_col[0].u_pe.psum_valid_out = 1'b1;
+                force dut.g_row[3].g_col[3].u_pe.act_valid_out = 1'b1;
+                force dut.g_row[3].g_col[3].u_pe.psum_valid_out = 1'b1;
             end
             if (inject_pe_weight && s == 4) begin
                 force dut.g_row[0].g_col[0].u_pe.weight_q = 8'sd2;

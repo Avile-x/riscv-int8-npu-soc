@@ -13,6 +13,8 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from typing import Literal
 
+from runner_common import prepare_build_dir, run_and_log
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_ROOT = ROOT / "build"
 
@@ -24,6 +26,7 @@ SIM_RUN_TIMEOUT_S = 60.0
 FOUR_STATE_COMPILE_TIMEOUT_S = 120.0
 FOUR_STATE_RUN_TIMEOUT_S = 60.0
 SYNTH_TIMEOUT_S = 120.0
+WSLPATH_TIMEOUT_S = 10.0
 
 SIM_COMPILE_FORBIDDEN = (r"%Error", r"%Warning", r"SMOKE_FAIL")
 SIM_RUN_FORBIDDEN = (r"%Error", r"SMOKE_FAIL")
@@ -44,87 +47,14 @@ SYNTH_FORBIDDEN = (
     r"conflicting driver",
 )
 
+
 class SmokeFailure(RuntimeError):
     pass
 
-def run_tool(
-    argv: list[str], cwd: Path, timeout_s: float
-) -> CompletedProcess[str]:
-    return subprocess.run(
-        argv,
-        cwd=cwd,
-        timeout=timeout_s,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
 
 def _combined(cp: CompletedProcess[str]) -> str:
     return cp.stdout + cp.stderr
 
-def _as_text(value: str | bytes | None) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, bytes):
-        return value.decode("utf-8", "replace")
-    return value
-
-def _write_log(
-    path: Path,
-    argv: list[str],
-    cp: CompletedProcess[str],
-) -> None:
-    text = (
-        f"$ {' '.join(argv)}\n"
-        f"exit_code: {cp.returncode}\n"
-        "--- stdout ---\n"
-        f"{cp.stdout}\n"
-        "--- stderr ---\n"
-        f"{cp.stderr}\n"
-    )
-    path.write_text(text, encoding="utf-8")
-
-def _write_timeout_log(
-    path: Path,
-    argv: list[str],
-    exc: subprocess.TimeoutExpired,
-) -> None:
-    text = (
-        f"$ {' '.join(argv)}\n"
-        f"TIMEOUT after {exc.timeout}s\n"
-        "--- stdout ---\n"
-        f"{_as_text(exc.stdout)}\n"
-        "--- stderr ---\n"
-        f"{_as_text(exc.stderr)}\n"
-    )
-    path.write_text(text, encoding="utf-8")
-
-def _run_and_log(
-    argv: list[str], cwd: Path, timeout_s: float, log_path: Path
-) -> CompletedProcess[str]:
-    try:
-        cp = run_tool(argv, cwd, timeout_s)
-    except subprocess.TimeoutExpired as exc:
-        _write_timeout_log(log_path, argv, exc)
-        raise
-    except FileNotFoundError:
-        log_path.write_text(
-            f"$ {' '.join(argv)}\nTOOL_NOT_FOUND: {argv[0]}\n",
-            encoding="utf-8",
-        )
-        raise
-    _write_log(log_path, argv, cp)
-    return cp
-
-def _prepare_build_dir(build_dir: Path) -> None:
-    resolved = build_dir.resolve()
-    if resolved.parent != BUILD_ROOT.resolve():
-        raise SmokeFailure(
-            f"refusing to clean unexpected build directory: {resolved}"
-        )
-    if resolved.exists():
-        shutil.rmtree(resolved)
-    resolved.mkdir(parents=True)
 
 def _fail_on_patterns(text: str, patterns: tuple[str, ...], label: str) -> None:
     for pattern in patterns:
@@ -132,6 +62,7 @@ def _fail_on_patterns(text: str, patterns: tuple[str, ...], label: str) -> None:
             raise SmokeFailure(
                 f"{label} emitted forbidden pattern {pattern!r}; see build log"
             )
+
 
 def _find_four_state_tool() -> tuple[Path, Path, bool]:
     candidates: list[Path] = []
@@ -172,21 +103,15 @@ def _find_four_state_tool() -> tuple[Path, Path, bool]:
 
     raise FileNotFoundError("iverilog")
 
+
 def _to_windows_path(path: Path) -> str:
-    try:
-        result = subprocess.run(
-            ["wslpath", "-w", str(path)],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10.0,
-        )
-    except FileNotFoundError as exc:
-        raise SmokeFailure(
-            "wslpath not found; cannot invoke Windows Icarus"
-        ) from exc
-    except subprocess.TimeoutExpired as exc:
-        raise SmokeFailure("wslpath timed out while converting a path") from exc
+    result = subprocess.run(
+        ["wslpath", "-w", str(path)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=WSLPATH_TIMEOUT_S,
+    )
     converted = result.stdout.strip()
     if result.returncode != 0 or not converted:
         raise SmokeFailure(
@@ -194,8 +119,9 @@ def _to_windows_path(path: Path) -> str:
         )
     return converted
 
+
 def check_simulation(build_dir: Path) -> None:
-    _prepare_build_dir(build_dir)
+    prepare_build_dir(build_dir, BUILD_ROOT, SmokeFailure)
 
     obj_dir = build_dir / "obj"
     compile_log = build_dir / "compile.log"
@@ -219,7 +145,7 @@ def check_simulation(build_dir: Path) -> None:
         str(ROOT / "rtl/smoke/smoke_counter.sv"),
         str(ROOT / "tb/smoke/tb_smoke_counter.sv"),
     ]
-    compile_result = _run_and_log(
+    compile_result = run_and_log(
         compile_argv, ROOT, SIM_COMPILE_TIMEOUT_S, compile_log
     )
     if compile_result.returncode != 0:
@@ -234,7 +160,7 @@ def check_simulation(build_dir: Path) -> None:
     if not binary.is_file():
         raise SmokeFailure(f"simulation binary missing: {binary}")
 
-    run_result = _run_and_log(
+    run_result = run_and_log(
         [str(binary)], build_dir, SIM_RUN_TIMEOUT_S, sim_log
     )
     if run_result.returncode != 0:
@@ -261,8 +187,9 @@ def check_simulation(build_dir: Path) -> None:
 
     print(f"simulation PASS: {pass_lines[0]}")
 
+
 def check_synthesis(build_dir: Path) -> None:
-    _prepare_build_dir(build_dir)
+    prepare_build_dir(build_dir, BUILD_ROOT, SmokeFailure)
 
     log_path = build_dir / "yosys.log"
     source = ROOT / "rtl/smoke/smoke_counter.sv"
@@ -276,7 +203,7 @@ def check_synthesis(build_dir: Path) -> None:
         "stat"
     )
     argv = ["yosys", "-p", yosys_script]
-    result = _run_and_log(argv, ROOT, SYNTH_TIMEOUT_S, log_path)
+    result = run_and_log(argv, ROOT, SYNTH_TIMEOUT_S, log_path)
     text = log_path.read_text(encoding="utf-8", errors="replace")
 
     if result.returncode != 0:
@@ -296,12 +223,13 @@ def check_synthesis(build_dir: Path) -> None:
 
     print("synthesis PASS: top=smoke_counter")
 
+
 def check_four_state(build_dir: Path) -> None:
     compiler, vvp, windows_tool = _find_four_state_tool()
     origin = "Windows Icarus via WSL interop" if windows_tool else "native Icarus"
     print(f"four-state tool: {compiler} ({origin})")
 
-    _prepare_build_dir(build_dir)
+    prepare_build_dir(build_dir, BUILD_ROOT, SmokeFailure)
 
     compile_log = build_dir / "compile.log"
     binary = build_dir / "sim_smoke4.vvp"
@@ -320,7 +248,7 @@ def check_four_state(build_dir: Path) -> None:
         tool_path(rtl),
         tool_path(tb),
     ]
-    compile_result = _run_and_log(
+    compile_result = run_and_log(
         compile_argv, ROOT, FOUR_STATE_COMPILE_TIMEOUT_S, compile_log
     )
     compile_text = _combined(compile_result)
@@ -340,7 +268,7 @@ def check_four_state(build_dir: Path) -> None:
         ("Z", "+inject_z", "zz"),
     ):
         log_path = build_dir / f"run_{label.lower()}.log"
-        result = _run_and_log(
+        result = run_and_log(
             [str(vvp), tool_path(binary), plusarg],
             build_dir,
             FOUR_STATE_RUN_TIMEOUT_S,
@@ -370,7 +298,7 @@ def check_four_state(build_dir: Path) -> None:
         )
 
     normal_log = build_dir / "run_normal.log"
-    normal_result = _run_and_log(
+    normal_result = run_and_log(
         [str(vvp), tool_path(binary)],
         build_dir,
         FOUR_STATE_RUN_TIMEOUT_S,
@@ -400,6 +328,7 @@ def check_four_state(build_dir: Path) -> None:
     if not vcd_path.is_file() or vcd_path.stat().st_size == 0:
         raise SmokeFailure(f"four-state VCD trace missing or empty: {vcd_path}")
     print(f"four-state normal PASS: {pass_lines[0]}")
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(
@@ -432,6 +361,7 @@ def main() -> int:
 
     print(f"PASS: {args.kind} (build directory: {build_dir})")
     return 0
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

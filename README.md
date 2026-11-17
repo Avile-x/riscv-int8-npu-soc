@@ -135,8 +135,8 @@ C[i][j] = Σ(k=0..3) A[i][k] × B[k][j]
 |:---:|---|---|:---:|
 | **S0** | 工具链验证 | 最小 RTL、自检测试、仿真与综合入口 | 已完成 |
 | **V1** | 独立计算核 | PE 与阵列、参考模型、逐拍测试、综合报告 | 已完成 |
-| **V2** | 单时钟 SoC | Ibex 裸机基线、MMIO、真实网络层比对 | 未完成 |
-| **V3** | 双时钟 SoC | 异步 FIFO、复位与背压测试、形式验证 | 未完成 |
+| **V2** | 单时钟 SoC | Ibex 裸机基线、MMIO、真实网络层比对 | 已完成 |
+| **V3** | 双时钟 SoC | 异步 FIFO、复位与背压测试、形式验证 | 已完成 |
 | **V4** | FPGA 验证 | 板卡配置、时序约束、资源与性能记录 | 未完成 |
 
 <details>
@@ -177,6 +177,17 @@ python3 scripts/check_smoke.py sim4    # S0：四态 X/Z 注入
 python3 scripts/check_pe.py sim        # 单 PE 逐拍对拍
 python3 scripts/check_array.py sim     # 4×4 阵列，1009 例对拍
 python3 scripts/check_v1.py all        # 双顶层综合 + 11 条回归
+
+# V2：单时钟 SoC
+python3 scripts/check_ibex.py all      # Ibex 裸机基线 + 两条负路径
+python3 scripts/check_mmio.py all      # NPU MMIO 单元 + 系统对拍
+python3 scripts/check_export.py        # 模型导出包检查
+python3 scripts/check_layer.py         # 真实层集成（16×16 分块）
+python3 scripts/check_timing.py        # 周期测量，含软件基线对照
+
+# V3：双时钟
+python3 scripts/check_fifo.py all      # 异步 FIFO：仿真、四态、综合、变异
+python3 scripts/check_cdc.py all       # 双时钟桥与系统
 ```
 
 <a id="docs"></a>
@@ -228,9 +239,7 @@ python3 scripts/check_v1.py all        # 双顶层综合 + 11 条回归
 
 ## 许可
 
-本项目采用 [MIT License](LICENSE)。
-
-引用的第三方组件遵循其原有许可。
+本项目尚未选定开源许可证。
 
 <div align="right">
 

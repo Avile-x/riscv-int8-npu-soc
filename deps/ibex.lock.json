@@ -1,0 +1,976 @@
+{
+  "schema": "v2-t01-ibex-baseline-1",
+  "generated_by": "V2 authoring (FuseSoC lowRISC fork 14dfc825ced58fe1fb343662fa80fc4fbd0fdc50 file list, static manifest)",
+  "upstream": {
+    "name": "lowRISC Ibex",
+    "version": "2.1.0",
+    "tag": "v2.1.0",
+    "commit": "38c070939183cc10940b66c8e9e04eeca6b65470",
+    "tarball_url": "https://github.com/lowRISC/ibex/archive/refs/tags/v2.1.0.tar.gz",
+    "tarball_sha256": "449b9b15e3129baef07ab307737055a69d986de0184569ab63ac0099081c1502",
+    "tarball_size": 6176177,
+    "tarball_root": "ibex-2.1.0",
+    "cache_name": "ibex-v2.1.0.tar.gz",
+    "license": "Apache-2.0",
+    "license_path": "LICENSE",
+    "license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  "toolchain": {
+    "expected_gcc": "riscv64-unknown-elf-gcc (14.2.0+19) 14.2.0",
+    "expected_as": "GNU assembler (2.45.50.20251209-1ubuntu1+7build1) 2.45.50.20251209",
+    "prefix_subdir": "usr",
+    "packages": [
+      {
+        "name": "gcc-riscv64-unknown-elf",
+        "version": "14.2.0+19",
+        "arch": "amd64",
+        "cache_name": "gcc-riscv64-unknown-elf_14.2.0+19_amd64.deb",
+        "url": "http://archive.ubuntu.com/ubuntu/pool/universe/g/gcc-riscv64-unknown-elf/gcc-riscv64-unknown-elf_14.2.0%2b19_amd64.deb",
+        "sha256": "6f68c9033163173f1872be0a9aed0e0d508bf83910fcccb20a665c3ba2635555",
+        "size": 71244454
+      },
+      {
+        "name": "binutils-riscv64-unknown-elf",
+        "version": "2.45.50.20251209-1ubuntu1+7build1",
+        "arch": "amd64",
+        "cache_name": "binutils-riscv64-unknown-elf_2.45.50.20251209-1ubuntu1+7build1_amd64.deb",
+        "url": "http://archive.ubuntu.com/ubuntu/pool/universe/b/binutils-riscv64-unknown-elf/binutils-riscv64-unknown-elf_2.45.50.20251209-1ubuntu1%2b7build1_amd64.deb",
+        "sha256": "bfab55db7724fa71941ac90981f444dee5aaa0942ef8332650a5009e6d61e999",
+        "size": 3189138
+      }
+    ]
+  },
+  "libelf": {
+    "packages": [
+      {
+        "name": "libelf-dev",
+        "version": "0.194-4",
+        "arch": "amd64",
+        "cache_name": "libelf-dev_0.194-4_amd64.deb",
+        "url": "http://archive.ubuntu.com/ubuntu/pool/main/e/elfutils/libelf-dev_0.194-4_amd64.deb",
+        "sha256": "5a67bec4ff050ae031206f05e4d6ea79aa15b1d1dbd503bdac955966aa7a8699",
+        "size": 115756
+      },
+      {
+        "name": "libelf1t64",
+        "version": "0.194-4",
+        "arch": "amd64",
+        "cache_name": "libelf1t64_0.194-4_amd64.deb",
+        "url": "http://archive.ubuntu.com/ubuntu/pool/main/e/elfutils/libelf1t64_0.194-4_amd64.deb",
+        "sha256": "c2feae172b14d2a8317348023c5e0b6572314c097a9f7b8225c62b0988cc8d92",
+        "size": 57140
+      }
+    ],
+    "include_subdir": "usr/include",
+    "lib_subdir": "usr/lib/x86_64-linux-gnu"
+  },
+  "verilator": {
+    "expected_version": "Verilator 5.032 2025-01-01 rev (Debian 5.032-1)"
+  },
+  "python": {
+    "minimum": "3.10"
+  },
+  "build": {
+    "top": "ibex_simple_system",
+    "verilator_flags": [
+      "--cc",
+      "--build",
+      "--unroll-count",
+      "72",
+      "-Wall",
+      "-Wwarn-IMPERFECTSCH"
+    ],
+    "cflags": "-std=c++14 -Wall -DTOPLEVEL_NAME=ibex_simple_system -g",
+    "ldflags": "-pthread -lutil -lelf",
+    "defines": [
+      "-GRV32E=0",
+      "-GICache=0",
+      "-GICacheScramble=0",
+      "-GICacheECC=0",
+      "-GBranchTargetALU=0",
+      "-GWritebackStage=0",
+      "-GSecureIbex=0",
+      "-GBranchPredictor=0",
+      "-GDbgTriggerEn=0",
+      "-GPMPEnable=0",
+      "-GPMPGranularity=0",
+      "-GPMPNumRegions=4",
+      "-GMHPMCounterNum=0",
+      "-GMHPMCounterWidth=40",
+      "-DRVFI=1",
+      "-DRV32M=ibex_pkg::RV32MFast",
+      "-DRV32B=ibex_pkg::RV32BNone",
+      "-DRegFile=ibex_pkg::RegFileFF"
+    ],
+    "incdirs": [
+      "vendor/lowrisc_ip/ip/prim/dv/prim_prince/crypto_dpi_prince",
+      "vendor/lowrisc_ip/dv/sv/dv_utils",
+      "vendor/lowrisc_ip/ip/prim/dv/prim_secded",
+      "dv/verilator/pcount/cpp",
+      "vendor/lowrisc_ip/dv/verilator/simutil_verilator/cpp",
+      "vendor/lowrisc_ip/ip/prim/rtl",
+      "vendor/lowrisc_ip/ip/prim/dv/prim_ram_scr/cpp",
+      "vendor/lowrisc_ip/dv/verilator/cpp",
+      "rtl",
+      "examples/simple_system"
+    ],
+    "sources": [
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/lint/tools/verilator/common.vlt",
+        "sha256": "9e021f86c36fdb7a5e9c83d6bbb34f4bbd0b8b42ea3c4ecc6424ac71a2712db5",
+        "size": 820
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/lint/prim_assert.vlt",
+        "sha256": "18b9d1243149a68727552671dcbf5e4ae9a3343ace81b8c5fa4ae8d8513941e6",
+        "size": 189
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_generic/lint/prim_generic_clock_gating.vlt",
+        "sha256": "f84d4b2be1c0fabc64f0a649148009134a2883a3caa445f4b720031ec21d7a5d",
+        "size": 416
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_xilinx/lint/prim_xilinx_clock_gating.vlt",
+        "sha256": "2696c9d58750597c092805a042758fa17191679708eb6a3ac7cf961d2b309712",
+        "size": 173
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_xilinx/lint/prim_xilinx_clock_mux2.vlt",
+        "sha256": "2696c9d58750597c092805a042758fa17191679708eb6a3ac7cf961d2b309712",
+        "size": 173
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/lint/prim_cipher.vlt",
+        "sha256": "d2be7ac5101b9f36a45b5a39471891879ae2aea39b85e8492ae2af05c191d616",
+        "size": 737
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/lint/prim_count.vlt",
+        "sha256": "d6e61615cfe62014ee090867d6fd974fb0423781feb5d3cc1bed8a7d5eb3fd7f",
+        "size": 395
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_generic/lint/prim_generic_clock_mux2.vlt",
+        "sha256": "d886964abcaf3c65c4f4d1aac44895f9a918cf29596c2c1dd55786bec5e47154",
+        "size": 301
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_generic/lint/prim_generic_ram_1p.vlt",
+        "sha256": "2696c9d58750597c092805a042758fa17191679708eb6a3ac7cf961d2b309712",
+        "size": 173
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_generic/lint/prim_generic_ram_2p.vlt",
+        "sha256": "663d75aa5b67699adba0c75328b7ff5475cbba8b90f804eb3a8314b686ae1d84",
+        "size": 441
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/lint/prim_onehot_check.vlt",
+        "sha256": "4fee2f6c614228129e07be9835a354f5a2172f00d4ca5b60703193ec34d18d8d",
+        "size": 1123
+      },
+      {
+        "fs_path": "@IBEX@/lint/verilator_waiver.vlt",
+        "sha256": "370a2c6e69c756667838c3def30b8490e9ca01d9ffed8a7046acb38e01f9af7c",
+        "size": 3871
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/lint/prim_ram_1p_scr.vlt",
+        "sha256": "ded7b88d8fec81ae2f28f6f258114772755b70dad2e49cead3ed5845b0e0490c",
+        "size": 426
+      },
+      {
+        "fs_path": "@IBEX@/lint/verilator_waiver.vlt",
+        "sha256": "370a2c6e69c756667838c3def30b8490e9ca01d9ffed8a7046acb38e01f9af7c",
+        "size": 3871
+      },
+      {
+        "fs_path": "@IBEX@/examples/simple_system/lint/verilator_waiver.vlt",
+        "sha256": "aefaf83dc4bcc00d45d01e2e8cc8bfc06f8d1a802603257d4f3a21f90a2c6114",
+        "size": 1745
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_pkg.sv",
+        "sha256": "02964bd01f3b29551adbb079a59e18d1850079292552fe367f89d7d3c3d17cb9",
+        "size": 18280
+      },
+      {
+        "fs_path": "@IBEX@/dv/uvm/core_ibex/common/prim/prim_pkg.sv",
+        "sha256": "55fcc3aaf4ffa9138a8007b01228a6b291333a82bfe57bc9e95509200a65eda3",
+        "size": 542
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_pkg.sv",
+        "sha256": "32599a56afe2deb4d83b53d10b89650a3f6ecc35a14e563a36a13c1571997367",
+        "size": 503
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_ram_2p_pkg.sv",
+        "sha256": "933968d3bd9224e7530a46ef431d592c056742495778730aaa95b5468260dae7",
+        "size": 613
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+        "sha256": "9cd66bdbc64020e3fe1f14a5baee30a93609b7887a9d21df7991929087b0973f",
+        "size": 19813
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_generic_and2.sv",
+        "sha256": "c2825e97af1ac81ed22015b652f8bb3ce23e11cb3d75fe901302b656a6dba7d6",
+        "size": 404
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_generic_buf.sv",
+        "sha256": "967898256f54c4d92f07c34f8e4d86587259aa7f20bd47898f1d70e3d144c50e",
+        "size": 406
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_generic_clock_gating.sv",
+        "sha256": "c6983ffe4235d9a8a024972ce267e764a8873de3887fea4eeb80d5110bf204c0",
+        "size": 819
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_generic_flop.sv",
+        "sha256": "aee23ae22d314f2e9ef672f1d2da4555d29e9a0e0dc2d2b5f8b81f6396a39951",
+        "size": 620
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+        "sha256": "7ad86eb447a32f5c3f650dd6958e7d24497bce4d9848a3795b6b37786f4db4e1",
+        "size": 72381
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_22_16_dec.sv",
+        "sha256": "1db557bc993dab53bcdeeb31a3051b4468f61a489c88387d0e9072c7cacd860b",
+        "size": 1740
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_22_16_enc.sv",
+        "sha256": "dc9be87f59567a2a6828de6e38de9f283ac7f48c088c852665e2767cea61fd35",
+        "size": 669
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_28_22_dec.sv",
+        "sha256": "bc719bdaaae7a7566528b346b2771b4dd907496a4f5a9b6105c0b12edd090598",
+        "size": 2063
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_28_22_enc.sv",
+        "sha256": "7759abde1e32bd8c568831de1a139698897b873592714fd6a3926a35123fadb0",
+        "size": 675
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_39_32_dec.sv",
+        "sha256": "13cbe5fdac6efeba3e92cbddc5c77efa68477996c616984d87f7abe438c2c61e",
+        "size": 2659
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_39_32_enc.sv",
+        "sha256": "31b80e9aefe5cc6df99fe7134a39c417809536b29de6892e6382a9ec3374b4c7",
+        "size": 738
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_64_57_dec.sv",
+        "sha256": "473c72849e087ef8ff113034bc0bfd5557cb058a615da6c50dc26721adc1c63a",
+        "size": 4026
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_64_57_enc.sv",
+        "sha256": "c955ae516645355d3d095441f2025826a542360c391335e2acb500dbf5f23c31",
+        "size": 780
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_72_64_dec.sv",
+        "sha256": "b706646195e58396cff43b5256f25a474a180ea18eb483499cb85c649f5ee532",
+        "size": 4467
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_72_64_enc.sv",
+        "sha256": "71c2c5924cf277fd978ab40ccc5eec939f609894ddf8adb3f81144baaa774755",
+        "size": 847
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_hamming_22_16_dec.sv",
+        "sha256": "ed611f2143cf73b7ff540807e41ba45cdc03c4c9b94c005c930ed08a4466a3b0",
+        "size": 1769
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_hamming_22_16_enc.sv",
+        "sha256": "4a6a3bdd2d466a3fbf9b2d389f0203972291f2b6b9eac089f73b0302bd7fd1a9",
+        "size": 685
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_hamming_39_32_dec.sv",
+        "sha256": "1d01e347a42ae0e9de40c8dda1fb557f951c8db7c990ae2ba7c67e14073646af",
+        "size": 2689
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_hamming_39_32_enc.sv",
+        "sha256": "d510dc23a3150a5f7b086cb465cfe679279489fc54678567d7889972efb76629",
+        "size": 754
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_hamming_72_64_dec.sv",
+        "sha256": "b6af19127ac10720d328f56f790fff4eee79481321374d3b52d3b432c7fe1bb2",
+        "size": 4497
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_hamming_72_64_enc.sv",
+        "sha256": "2f8732b489b9c00993a189348c25766c519269b7bc58a56e4b800a93b8771f02",
+        "size": 863
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_hamming_76_68_dec.sv",
+        "sha256": "98b4a274d14b0f1877308f7fc62f0191ec48350a9376c77622ff12ce2c3f4c63",
+        "size": 4717
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_hamming_76_68_enc.sv",
+        "sha256": "8b524f2e3ea9f481177ac729d8f38ff8bf063b2a4b467551b1a62aac9c1f0a6e",
+        "size": 871
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_dec.sv",
+        "sha256": "2620fc37a5acfde0d54f0a638d13d3150b3c08acc840ce45a9ae4a24833711ef",
+        "size": 1838
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_enc.sv",
+        "sha256": "b6df81ecfb12826002fa979c1beae2b8b47e8fa33bd465ad7c6e4784657e8ca9",
+        "size": 703
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_dec.sv",
+        "sha256": "06c0dfdf59f2dbfffa7c73e609ae6361c94927a298f13ac6815c9543633b35a4",
+        "size": 2167
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_enc.sv",
+        "sha256": "15b373e491fba6d6251c241229bd78d2766214771942e3fac0bdbe4cbff720fd",
+        "size": 710
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_dec.sv",
+        "sha256": "f07f26fd2375952e4ec7cfc1641cebcea373a8030d82dd5977a76f81c430cb12",
+        "size": 2800
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_enc.sv",
+        "sha256": "4588fda3fd5ebdd711c98f6900caaaaddddf1257337c5b931ca86de7fb0ef8ff",
+        "size": 776
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_64_57_dec.sv",
+        "sha256": "e598eef60254ac4a0e6899f6d1e4af5ae5bbd2ac22395ac53ee925296bc8a826",
+        "size": 4209
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_64_57_enc.sv",
+        "sha256": "74b3b327047b90682468614708bb4b1104b1f069c0dc3189e2b078622ac566b8",
+        "size": 824
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_72_64_dec.sv",
+        "sha256": "3763fa9e291c0e33217b18cf74b7dd3830f232065a6a62ad21582d6e2bdcfd9d",
+        "size": 4691
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_72_64_enc.sv",
+        "sha256": "d7c176fffecdf629db3c2e3958a4ca603e99a995b4aaeab9a2f73ad55e0e2d51",
+        "size": 893
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_dec.sv",
+        "sha256": "4fedd80e34009d4e54881ef2358ca3a7fd971acaa8f1621b1832aea6d0aaac3c",
+        "size": 1867
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_enc.sv",
+        "sha256": "74fc5522c24f1f3505a2dc7f3c34adaac07fdb54dce055268a4e2b3df3d6f416",
+        "size": 719
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_dec.sv",
+        "sha256": "975eda8d8623f617f9d4e89b948c44e2d657b000596cdeeb9ed62910f6d1e8f7",
+        "size": 2830
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_enc.sv",
+        "sha256": "b63ddfd743b51476dea494af1665433747ce021e0933d6e1e6b7a1b2ca5f9d3a",
+        "size": 792
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_72_64_dec.sv",
+        "sha256": "ee22ebd7c918a537c883ce42c27ad2ab75125e35c6184c5e2dc2b1bd9fd0fb79",
+        "size": 4721
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_72_64_enc.sv",
+        "sha256": "773f02fda14b0c20a41ddae143292b6b422b4b946da5476ea5a61ee97e1fd127",
+        "size": 909
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_76_68_dec.sv",
+        "sha256": "925fd53e9b06cd4d770f355cd72491bac8fbd21e038b596d778de26f10bc5de5",
+        "size": 4949
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_76_68_enc.sv",
+        "sha256": "d7e15dc949ee0f935e012bb1d666cf1e329b016979e73b5a71f168971e261a82",
+        "size": 918
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_xilinx/rtl/prim_xilinx_and2.sv",
+        "sha256": "27d7313c8c67110e4c517d327b912adfd2146d23a3d62b75e3658b13eb672010",
+        "size": 485
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_xilinx/rtl/prim_xilinx_buf.sv",
+        "sha256": "65097596322e69ad5fade2a4fde37cac8af3349ce1fd1977f105f6807d5461ca",
+        "size": 420
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_xilinx/rtl/prim_xilinx_clock_gating.sv",
+        "sha256": "c9b7c07288e0caced75347b9b2ba08025167fa356cb7b97a44fbd35c09f225a6",
+        "size": 1364
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_xilinx/rtl/prim_xilinx_clock_mux2.sv",
+        "sha256": "d782b693d90e27cd06f9c590e18eb8dcc78dfe0e0c5b964799683badb7c07b3f",
+        "size": 1089
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_xilinx/rtl/prim_xilinx_flop.sv",
+        "sha256": "866b8da931b5a53f07022b99a9b41fa6f258df7edea176093f632d8c06543c70",
+        "size": 670
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_icache.sv",
+        "sha256": "b9a6e549f19402082bc0781419988913a4ced3eefc6d41f419e376955404022a",
+        "size": 50228
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_tracer_pkg.sv",
+        "sha256": "4a14d8314432399ffce01598da3a1047ac9c224c9aa49d8fb4a4d12ae4433add",
+        "size": 21259
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_tracer.sv",
+        "sha256": "74326975d4fc618c97d95cf5451dd830ed5c79798c87d141858fcaf479120e29",
+        "size": 40886
+      },
+      {
+        "fs_path": "@IBEX@/dv/uvm/core_ibex/common/prim/prim_and2.sv",
+        "sha256": "55a9cac9f93b558ac2bc5cf162a54d8d61730c8f5de6caca1292981d899eb99a",
+        "size": 656
+      },
+      {
+        "fs_path": "@IBEX@/dv/uvm/core_ibex/common/prim/prim_buf.sv",
+        "sha256": "66b128017a7571fea0d6e38644f36a6ac2f319c3d989cf59f2267466b8d06c1e",
+        "size": 620
+      },
+      {
+        "fs_path": "@IBEX@/dv/uvm/core_ibex/common/prim/prim_clock_gating.sv",
+        "sha256": "81342ec01fc7de7b948b2264e2205f971fe5c084c581f6be29d6cd99d7a857da",
+        "size": 1015
+      },
+      {
+        "fs_path": "@IBEX@/dv/uvm/core_ibex/common/prim/prim_flop.sv",
+        "sha256": "a939cc1141b3fd0da8b72d7c7c53cef963ca12cebaa064306bc8c088fc93aef5",
+        "size": 781
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_subst_perm.sv",
+        "sha256": "6cae23ff8a3c6d1dc775c2a55280f532cef98a9a6c787a2d717c50b5854ee3a6",
+        "size": 3818
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_present.sv",
+        "sha256": "7a6ae0e88160d93b5f70460e41806ef2b7b5b5726e2aa8038cf7cfab281d890c",
+        "size": 7810
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_prince.sv",
+        "sha256": "a31016a1f2d91a9d1a56d57003d5c0b2cc7a6888252974b0dc74018524a3c4c0",
+        "size": 9816
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+        "sha256": "8e465ed25b7d59f29faf0f315243a774cf0e50d178ec2068d8c71983cb2f18df",
+        "size": 595
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_count.sv",
+        "sha256": "ef30881fb970ccf0f1f7c91830afcf7dce38cac68b16025a2c59db40ff7a5307",
+        "size": 11690
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_generic_clock_mux2.sv",
+        "sha256": "0d1128ddb70f62f997d26fcc881ec2b32776a7555dc467956811656c93b44ea5",
+        "size": 874
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_generic_ram_1p.sv",
+        "sha256": "c450d1f3b81cf7c43ea41d57b9a3b9b5896d4661a39258483f7c9175e80d9571",
+        "size": 3137
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_generic_ram_2p.sv",
+        "sha256": "3622a7801047fccc31c793b80e66fb5ef275433691b707360f4d39267fbcacb7",
+        "size": 4091
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_lfsr.sv",
+        "sha256": "e51237c8cf3d3fb1d8696d9aa93ee3f7fb0f23f1c79ca28b976a401b5eb0ed50",
+        "size": 25251
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+        "sha256": "597766461dbb9d1b122cdb116b091cbec2d8250a497e549157c3e9b2c177314f",
+        "size": 3502
+      },
+      {
+        "fs_path": "@IBEX@/dv/uvm/core_ibex/common/prim/prim_clock_mux2.sv",
+        "sha256": "8482120aa0106ce77238276b5d0d745169feadcad9f9e5bfd92e009eb1bb2254",
+        "size": 674
+      },
+      {
+        "fs_path": "@REPO@/deps/ibex_build/generated/prim_ram_2p.sv",
+        "sha256": "540380c0409c4f0a33e6bc87c99f04ac65e9dd1c49a5be2b4fcf203472e89d89",
+        "size": 1750
+      },
+      {
+        "fs_path": "@IBEX@/dv/uvm/icache/dv/prim_badbit/prim_badbit_ram_1p.sv",
+        "sha256": "46afefaab1e405be29489c87f21f35c7572c71aa91e4379194a29e889c701b0d",
+        "size": 3137
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_enc.sv",
+        "sha256": "e9a65c74e4478063ea00fc3d80eaff214fdbacfe07e91f13f28ceb725e5ad362",
+        "size": 648
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_mux.sv",
+        "sha256": "adf35f6708fd04cf2a01138033de3f5b23674685c213bcfc39fc3819d04cfa7c",
+        "size": 1186
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_check.sv",
+        "sha256": "97aefa2e7ebd26e12ea9fc691908a62315e2135bdbb127f3c3d640eeb15096ca",
+        "size": 6658
+      },
+      {
+        "fs_path": "@IBEX@/dv/uvm/core_ibex/common/prim/prim_ram_1p.sv",
+        "sha256": "039712708fa2ccd9add0f9cc20f84639dd9b4228db85e3ef2bc9a97ea041dad8",
+        "size": 1340
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+        "sha256": "df5dad9f7800155fc13ada6ea76c68edc89238222a42e66521021c67eaf8a4cf",
+        "size": 38112
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi4_sender.sv",
+        "sha256": "ae8fba9c29ee2b2cac6dbac8c468c8d448bd19460e69c74d11960db4d1d9e449",
+        "size": 2839
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi4_sync.sv",
+        "sha256": "c9f7a24ffcc21192e1d281266ffee31c38156d7416b0d57a1d106f21595a333e",
+        "size": 6338
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi4_dec.sv",
+        "sha256": "b33530adf41b05849d06424a40db5536dfb5ffd441752bf49af03ad3d7b5f48e",
+        "size": 1638
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi8_sender.sv",
+        "sha256": "dbe2f6baa56dd1885b246e4e5b77c8c421209e5fc9c0d321fbd1b7be3d73bbfa",
+        "size": 2839
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi8_sync.sv",
+        "sha256": "80f9d0d41936c89525b4f69d4a0ccd380c195743a863dce3a3892212c36da1c5",
+        "size": 6338
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi8_dec.sv",
+        "sha256": "e34268f75dd36cc0bf6cce710e1ebbd900cb253fd977a394a84eaf2f19f52956",
+        "size": 1638
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi12_sender.sv",
+        "sha256": "3bd1a49e0cafcc0a16c00d434f5d5a7ec87811c1ac41a682ec9ac98b7ca93dae",
+        "size": 2854
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi12_sync.sv",
+        "sha256": "00303f012654bd0c7d740f7f893da41393a89165c00b841aa180419c5f2688b7",
+        "size": 6366
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi12_dec.sv",
+        "sha256": "7e30e02744c255717d0094fd0b3cb5d77caf4626c5704dce37ac5c86c59d5d50",
+        "size": 1652
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi16_sender.sv",
+        "sha256": "264a18cd4591ed3c61ba97552a263fe9e5610aa21fa39f2a561cc1e1f3368d39",
+        "size": 2854
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi16_sync.sv",
+        "sha256": "1d2fb6d395f7ffb100581ca178c66c1518adffe46127ecc0d24b5fa85ff14ce8",
+        "size": 6366
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi16_dec.sv",
+        "sha256": "34ae5437446015f276f09e30c515a5538af44fbe5617f73f61b464c613dccc20",
+        "size": 1652
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi20_sender.sv",
+        "sha256": "dc24b2640146966b35b2bdfc39e8cb8959a08d19521a977884bb2fbb315e5c35",
+        "size": 2854
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi20_sync.sv",
+        "sha256": "86a2f6bef1a15f0dae64c51e8310dcfef406e682d8f981b5cf668156db8218bd",
+        "size": 6366
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi20_dec.sv",
+        "sha256": "99a296946f4547c4907840db35dc8d65e7d61d20cbd8120e6f8e3bc3abd49bd6",
+        "size": 1652
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi24_sender.sv",
+        "sha256": "6ac717c47bcf75467733f08e6249b76d28ca6a4ba30d1fe695ada87ea1a4b37a",
+        "size": 2854
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi24_sync.sv",
+        "sha256": "d40c3d6103637a2a8226166b6e25023c75f0b4a8a9acb98a08194ff85a5d26da",
+        "size": 6366
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi24_dec.sv",
+        "sha256": "677c30909b141e0f9adaf579ad4681ece28892b8911a1c85d7c11ca866bb7d8d",
+        "size": 1652
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi28_sender.sv",
+        "sha256": "0309c3e58311c6a20a3a836ab76deaa1fa8d7ed54d914b58679a5558f058a963",
+        "size": 2854
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi28_sync.sv",
+        "sha256": "23fbaf79827a9d6e722efc120a09ade1977e4ccec4c7e010e48c1115353318db",
+        "size": 6366
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi28_dec.sv",
+        "sha256": "64ae1fc075458e4cab87f8d7a665f548f78e1cbffb05b43041e48d7b941010b0",
+        "size": 1652
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi32_sender.sv",
+        "sha256": "906711720fc0b5e946b6ac786a717ff2e72c5eb1a1697f05924eaedf17602f56",
+        "size": 2854
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi32_sync.sv",
+        "sha256": "2109920a3b13990690685caaba63bed208a170985c1da481a3eedc9fbefdf021",
+        "size": 6366
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi32_dec.sv",
+        "sha256": "75dbc715d66adb61c72ecfa4747192317b0a036be240a9bfeedd52bde30a6932",
+        "size": 1652
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_alu.sv",
+        "sha256": "fbcf44daee77f76445ffd5ecab40a100a4a5ea946f19ab5d7b511e44bca66cfb",
+        "size": 52334
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_branch_predict.sv",
+        "sha256": "78d4120eac2606e34b9338581eac55e3ba3b48c718799a46a887ac9efab2240e",
+        "size": 3351
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_compressed_decoder.sv",
+        "sha256": "5c1ce8bb24a118d583ffaf70ca07fde6dcbcfb69d6710d401fa0b5b833a7fba2",
+        "size": 10843
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_controller.sv",
+        "sha256": "4699fb5d682f4023c3ddb0b448a097bf1f6bd9a67c044692333955e8a02f2143",
+        "size": 40970
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_cs_registers.sv",
+        "sha256": "8f403e1faa0c11a1b1b645b704912cbad55bbdd7437241d7fb24cba743ccb9c1",
+        "size": 61253
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_csr.sv",
+        "sha256": "6533fffc57e233b3961ebd94722a14a1a4320771ce4a76e69481bf2deb1d8514",
+        "size": 1289
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_counter.sv",
+        "sha256": "bda17e65b1b81249fd1253b48aab89b5b0287d58c02a6cd3a409761da6985926",
+        "size": 3138
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_decoder.sv",
+        "sha256": "fe157cce2c43764c2b4d486e1bebd15a9bd288b04a9fc377a57549ae13c9972b",
+        "size": 46154
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_ex_block.sv",
+        "sha256": "9a4a1e0ab11c1f6375589e11cd17ea50ff31993a368357b1bce87501caf4c6ab",
+        "size": 8212
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_fetch_fifo.sv",
+        "sha256": "b4e811b6dd8f6659dc3a2b56a9ddedf0700210652762f1e0dff63e91abbd6068",
+        "size": 9839
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_id_stage.sv",
+        "sha256": "077a8a4035b9330c32c23bf68a45fff00f69dca322582cdbdc53ff77fdab3e21",
+        "size": 45394
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_if_stage.sv",
+        "sha256": "7ec62afef215ecefd9c808a6cbf67f63e421105c671429a06d70ed4682eaa671",
+        "size": 34924
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_load_store_unit.sv",
+        "sha256": "b5f4845b1e6e7934efa34211974df0707ccac9af98ac20ef223690dc0b1bbd00",
+        "size": 22058
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_multdiv_fast.sv",
+        "sha256": "1a4e662e3fa2f6320c5dd32bbca0a181de5da11a7c41d24b10ab2bf1131ac110",
+        "size": 18510
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_multdiv_slow.sv",
+        "sha256": "3bd1577466e57ee7cdf97cd3174f4b5459cad4916b712b475a753aa7c93d26ac",
+        "size": 13667
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_prefetch_buffer.sv",
+        "sha256": "ad87b3f5200fb50ec883fdba1148d6ded2c44cc3a4f16c9f414447e3a59f0401",
+        "size": 9607
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_pmp.sv",
+        "sha256": "bc56d398be4eef37c07987fdabc75ccb810d1112d9a36c2bdfc411fc2f43e386",
+        "size": 12422
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_wb_stage.sv",
+        "sha256": "065f43ac0c6ec08255e4b1fa82334a25eb49d841dd06e16c3630abfebf3fb444",
+        "size": 9888
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_dummy_instr.sv",
+        "sha256": "2536c476eebabacc50bf40846d35ebefdd5828f64364452e1a5aa8cf754f285c",
+        "size": 4961
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_core.sv",
+        "sha256": "98a066e2365917fe19c965bd35964ec8390639c286c0d96b6d86105aed247f30",
+        "size": 78130
+      },
+      {
+        "fs_path": "@IBEX@/shared/rtl/ram_1p.sv",
+        "sha256": "d2803b2a05084dba95fa430ece83df45b9afdf976ff551b1a4612ab7cd9e33cf",
+        "size": 1731
+      },
+      {
+        "fs_path": "@IBEX@/shared/rtl/ram_2p.sv",
+        "sha256": "9cc65b76e2485e0eca6263bd1bfc9275041e869b8298b48692b36664ab003543",
+        "size": 2293
+      },
+      {
+        "fs_path": "@IBEX@/shared/rtl/bus.sv",
+        "sha256": "292353ffc798a5deda6d8d99b6b4b9ee8a2e1c5590c24d8b156123fa44651a97",
+        "size": 4901
+      },
+      {
+        "fs_path": "@IBEX@/shared/rtl/sim/simulator_ctrl.sv",
+        "sha256": "f873a5a68fbdef5647c2f5b8cbc158e5db8d1d468816c18e77d21ef3ce6b0230",
+        "size": 2465
+      },
+      {
+        "fs_path": "@IBEX@/shared/rtl/timer.sv",
+        "sha256": "c4fda0e19686f167f242e5dbb0686c92c89c896d8630832acfc9c9f6cf6d7613",
+        "size": 5171
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_adv.sv",
+        "sha256": "3401aa417311aced9d92b863c5d90f4ade0b77ba50a7ffd198ce5a28271a79a1",
+        "size": 11773
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_scr.sv",
+        "sha256": "38eeabb68d56cbecd0023f3bf5bf39f8d075f6bf8299f4c596ea33fcb241be3b",
+        "size": 20715
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_register_file_ff.sv",
+        "sha256": "e464289a9e3045ccd1de151c63acad020d6fe1082be223b41a683ce38b84af1d",
+        "size": 6916
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_register_file_fpga.sv",
+        "sha256": "f74ffd0dce128ae0761a87dd95f28d0d84a28043fcacdfa69335a4d5bc7bc174",
+        "size": 6271
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_register_file_latch.sv",
+        "sha256": "a5fbc1f664d524f3b20b749371b450ee4e241b7c6f45d58e6f4cc119223e2e72",
+        "size": 8602
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_lockstep.sv",
+        "sha256": "d46c8b923d42bd9255ccc1f32cab8c819be89963deb80a2722f567f77e975f6a",
+        "size": 21409
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_top.sv",
+        "sha256": "60c394b8c3fd47c553740e7c3df923b42c8d94b889654413dd04bc3ce55f4a6f",
+        "size": 50143
+      },
+      {
+        "fs_path": "@IBEX@/rtl/ibex_top_tracing.sv",
+        "sha256": "f07dae5d34acb66b33b4097676815cd18a5b7e71531677597622fb12d03880eb",
+        "size": 9572
+      },
+      {
+        "fs_path": "@IBEX@/examples/simple_system/rtl/ibex_simple_system.sv",
+        "sha256": "3eb362e2a365e2e2eb526867239747a872d72d3b6bc684c66d7d0f5dc8e1159d",
+        "size": 10801
+      }
+    ],
+    "cpp_sources": [
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/dv/prim_secded/secded_enc.c",
+        "sha256": "611afba6948f2f440d78f6c2b5fc515a7ba3cfd1d47f3439a22d619cae28026f",
+        "size": 6980
+      },
+      {
+        "fs_path": "@IBEX@/dv/verilator/pcount/cpp/ibex_pcounts.cc",
+        "sha256": "980e5a368900f1e8fdc5de34a029b96a4ef397ed10db55d322593c8d93df02e1",
+        "size": 2281
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/dv/verilator/simutil_verilator/cpp/verilator_sim_ctrl.cc",
+        "sha256": "9ff6a49a4960c6f144962874549f3435b687f604e7a90e10691f2adbcfa8e4b4",
+        "size": 12798
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/dv/verilator/simutil_verilator/cpp/verilated_toplevel.cc",
+        "sha256": "b9facfd1f2336ccad9be5821a5b16a5794d92a131e673de34bc5633a1dd783a5",
+        "size": 428
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/ip/prim/dv/prim_ram_scr/cpp/scramble_model.cc",
+        "sha256": "8eeae80eb97c4e3c893c6684e9ee5aa9c42a6f564f8e8b5f5abbd8935048de3f",
+        "size": 13276
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/dv/verilator/cpp/dpi_memutil.cc",
+        "sha256": "26ea2ec46e587280d6c8f166dcfdf67ad1a486b140523a3477be738c2358e00f",
+        "size": 18572
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/dv/verilator/cpp/ecc32_mem_area.cc",
+        "sha256": "b39de06ed787a4fd9248a95d0af65d8395e666d794bdef51b0c4531bb1dd34a7",
+        "size": 6807
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/dv/verilator/cpp/mem_area.cc",
+        "sha256": "29a4eb2be1dbb726917fc8b91ec89267116d4a9eaecc2772d043d98876a308a1",
+        "size": 4200
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/dv/verilator/cpp/sv_scoped.cc",
+        "sha256": "05928f3dc295efe017b3094448dfcd9c128a304aece9370508470bf9ce7156e4",
+        "size": 4005
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/dv/verilator/cpp/scrambled_ecc32_mem_area.cc",
+        "sha256": "0d372d0ba3ce0f03c32ebe60b556f5fc937dfa67d51b1c45281ce0bff3b9b883",
+        "size": 6807
+      },
+      {
+        "fs_path": "@IBEX@/vendor/lowrisc_ip/dv/verilator/cpp/verilator_memutil.cc",
+        "sha256": "51a1f13eff88e45c4788cad922fe85927a083d908178c779629740b8588913b3",
+        "size": 6112
+      },
+      {
+        "fs_path": "@IBEX@/examples/simple_system/ibex_simple_system.cc",
+        "sha256": "3cfb25bf3afea46fc63329f12c713d66580a6c7adc0cba561fe60b99bba93f5f",
+        "size": 2863
+      },
+      {
+        "fs_path": "@IBEX@/examples/simple_system/ibex_simple_system_main.cc",
+        "sha256": "0d921c5534ff695f193ea29e215d20752e378b257bc5a252854b1ca59ebf8386",
+        "size": 383
+      }
+    ]
+  },
+  "firmware": {
+    "sources": [
+      "sw/ibex_smoke/start.S",
+      "sw/ibex_smoke/main.c",
+      "sw/ibex_smoke/link.ld"
+    ],
+    "isa": "rv32imc_zicsr",
+    "abi": "ilp32",
+    "gcc_flags": [
+      "-march=rv32imc_zicsr",
+      "-mabi=ilp32",
+      "-Os",
+      "-g",
+      "-Wall",
+      "-Wextra",
+      "-ffreestanding",
+      "-fno-builtin",
+      "-nostdlib",
+      "-nostartfiles",
+      "-mcmodel=medany",
+      "-Wl,--build-id=none"
+    ],
+    "expected_entry": "0x100080",
+    "expected_vectors_vma": "0x100000",
+    "expected_stack_section": "0x130000",
+    "expected_stack_start": "0x138000",
+    "expected_ram_base": "0x100000",
+    "expected_ram_size": "0x100000",
+    "expected_checks": 65,
+    "pass_marker": "IBEX_SMOKE_PASS checks=65",
+    "fail_prefix": "IBEX_SMOKE_FAIL status="
+  },
+  "simulation": {
+    "ram_base": "0x100000",
+    "ram_size": "0x100000",
+    "sim_ctrl_base": "0x20000",
+    "sim_ctrl_out_offset": "0x0",
+    "sim_ctrl_ctrl_offset": "0x8",
+    "halt_value": 1,
+    "termination_marker": "Terminating simulation by software request.",
+    "min_cycles": 100,
+    "min_instructions": 100,
+    "meminit_arg": "--meminit=ram,{elf}"
+  }
+}

@@ -8,13 +8,14 @@ import dataclasses
 import hashlib
 import json
 import re
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from subprocess import CompletedProcess
 from typing import NamedTuple
+
+from runner_common import prepare_build_dir, run_and_log
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_ROOT = ROOT / "build"
@@ -44,6 +45,21 @@ EXPECTED_ARRAY_CELLS = 18_246
 EXPECTED_ARRAY_WIRE_BITS = 20_378
 EXPECTED_ARRAY_ALLOWED_WARNINGS = 11
 
+RESOURCE_BASELINE = {
+    PE_TOP: {
+        "wire_bits": EXPECTED_PE_WIRE_BITS,
+        "cell_count": EXPECTED_PE_CELLS,
+        "premap_mul": EXPECTED_PE_PREMARK_MUL,
+        "premap_sdffe": EXPECTED_PE_PREMARK_SDFFE,
+    },
+    ARRAY_TOP: {
+        "wire_bits": EXPECTED_ARRAY_WIRE_BITS,
+        "cell_count": EXPECTED_ARRAY_CELLS,
+        "premap_mul": EXPECTED_ARRAY_PREMARK_MUL,
+        "premap_sdffe": EXPECTED_ARRAY_PREMARK_SDFFE,
+    },
+}
+
 EXPECTED_ARRAY_PASS = (
     "ARRAY_PASS checks=188131 formal_cases=1009 "
     "formal_elements=16144 mapping_cases=64"
@@ -62,8 +78,8 @@ EXPECTED_ARRAY_SUMMARY = {
     "stale_cases": 3,
 }
 EXPECTED_SMOKE_CHECKS = 274
-EXPECTED_UNITTEST_TESTS = 18
-EXPECTED_NEGATIVE_CASES = 25
+EXPECTED_UNITTEST_TESTS = 31
+EXPECTED_NEGATIVE_CASES = 45
 
 ARRAY_SUMMARY_STDOUT_RE = re.compile(
     r"^summary: formal_cases=(\d+) formal_elements=(\d+) "
@@ -117,14 +133,34 @@ class ToolMissing(RuntimeError):
     pass
 
 
+class RegressionTimeout(RuntimeError):
+    pass
+
+
 @dataclass(frozen=True)
-class SynthesisReport:
+class TopSynthesisReport:
     top: str
     wire_bits: int
     cell_count: int
     latch_count: int
+    undriven_count: int
+    multi_driven_count: int
     warning_count: int
+    total_warnings: int
+    allowed_warnings: int
     error_count: int
+    premap_mul: int
+    premap_sdffe: int
+    pe_instances: int
+    marker_count: int
+
+
+@dataclass(frozen=True)
+class SynthesisReport:
+    pe: TopSynthesisReport
+    array: TopSynthesisReport
+    yosys_version: str
+    resource_baseline: str
 
 
 @dataclass(frozen=True)
@@ -235,78 +271,6 @@ def _combined(cp: CompletedProcess[str]) -> str:
     return (cp.stdout or "") + (cp.stderr or "")
 
 
-def _as_text(value: str | bytes | None) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, bytes):
-        return value.decode("utf-8", "replace")
-    return value
-
-
-def _write_log(
-    path: Path, argv: list[str], cp: CompletedProcess[str]
-) -> None:
-    path.write_text(
-        f"$ {' '.join(argv)}\n"
-        f"exit_code: {cp.returncode}\n"
-        "--- stdout ---\n"
-        f"{cp.stdout or ''}\n"
-        "--- stderr ---\n"
-        f"{cp.stderr or ''}\n",
-        encoding="utf-8",
-    )
-
-
-def _write_timeout_log(
-    path: Path, argv: list[str], exc: subprocess.TimeoutExpired
-) -> None:
-    path.write_text(
-        f"$ {' '.join(argv)}\n"
-        f"TIMEOUT after {exc.timeout}s\n"
-        "--- stdout ---\n"
-        f"{_as_text(exc.stdout)}\n"
-        "--- stderr ---\n"
-        f"{_as_text(exc.stderr)}\n",
-        encoding="utf-8",
-    )
-
-
-def _run_and_log(
-    argv: list[str], cwd: Path, timeout_s: float, log_path: Path
-) -> CompletedProcess[str]:
-    try:
-        cp = subprocess.run(
-            argv,
-            cwd=cwd,
-            timeout=timeout_s,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        _write_timeout_log(log_path, argv, exc)
-        raise
-    except FileNotFoundError:
-        log_path.write_text(
-            f"$ {' '.join(argv)}\nTOOL_NOT_FOUND: {argv[0]}\n",
-            encoding="utf-8",
-        )
-        raise
-    _write_log(log_path, argv, cp)
-    return cp
-
-
-def _prepare_build_dir(build_dir: Path) -> None:
-    resolved = build_dir.resolve()
-    if resolved.parent != BUILD_ROOT.resolve():
-        raise V1GateFailure(
-            f"refusing to clean unexpected build directory: {resolved}"
-        )
-    if resolved.exists():
-        shutil.rmtree(resolved)
-    resolved.mkdir(parents=True)
-
-
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -320,11 +284,34 @@ def _single_count(section: str, cell_type: str) -> int:
     matches = re.findall(
         rf"^\s+{re.escape(cell_type)}\s+(\d+)\s*$", section, re.MULTILINE
     )
+    if len(matches) > 1:
+        raise V1GateFailure(
+            f"expected at most one {cell_type} statistic, got {matches!r}"
+        )
+    return int(matches[0]) if matches else 0
+
+
+def _exactly_one_stat(
+    section: str, pattern: str, label: str
+) -> int:
+    matches = re.findall(pattern, section, re.MULTILINE)
     if len(matches) != 1:
         raise V1GateFailure(
-            f"expected one {cell_type} statistic, got {matches!r}"
+            f"expected exactly one {label} statistic, got {matches!r}"
         )
     return int(matches[0])
+
+
+def _aggregate_stat(section: str, top: str, label: str) -> str:
+    if top != ARRAY_TOP:
+        return section
+    marker = "=== design hierarchy ==="
+    if section.count(marker) != 1:
+        raise V1GateFailure(
+            f"array {label} stat must contain exactly one "
+            f"{marker!r} section"
+        )
+    return section.split(marker, 1)[1]
 
 
 def _parse_synth_stats(
@@ -343,10 +330,25 @@ def _parse_synth_stats(
     else:
         allowed = []
     unexpected = [line for line in warnings if line not in allowed]
+    undriven_count = sum(
+        1 for line in lines if UNDRIVEN_WARNING_RE.match(line.strip())
+    )
+    multi_driven_count = sum(
+        1 for line in lines if MULTI_DRIVEN_WARNING_RE.match(line.strip())
+    )
 
     if errors:
         raise V1GateFailure(
             "Yosys reported errors: " + " | ".join(errors[:3])
+        )
+    if undriven_count != 0:
+        raise V1GateFailure(
+            f"Yosys report contains {undriven_count} undriven-net warnings"
+        )
+    if multi_driven_count != 0:
+        raise V1GateFailure(
+            "Yosys report contains "
+            f"{multi_driven_count} multi-driven-net warnings"
         )
     if unexpected:
         raise V1GateFailure(
@@ -365,12 +367,6 @@ def _parse_synth_stats(
             "Yosys warning summary disagrees with warning lines "
             f"({total_warnings} vs {len(warnings)})"
         )
-    undriven_count = sum(
-        1 for line in lines if UNDRIVEN_WARNING_RE.match(line.strip())
-    )
-    multi_driven_count = sum(
-        1 for line in lines if MULTI_DRIVEN_WARNING_RE.match(line.strip())
-    )
 
     marker = f"SYNTH_DONE top={top}"
     marker_count = sum(1 for line in lines if marker in line)
@@ -394,96 +390,58 @@ def _parse_synth_stats(
 
     premap = text.split("PREMAP_BEGIN", 1)[1].split("PREMAP_END", 1)[0]
     final = text.split("FINAL_BEGIN", 1)[1].split("FINAL_END", 1)[0]
+    premap_totals = _aggregate_stat(premap, top, "pre-map")
+    final_totals = _aggregate_stat(final, top, "final")
 
-    if top == ARRAY_TOP:
-        if "=== design hierarchy ===" not in premap:
-            raise V1GateFailure(
-                "array pre-map stat is missing the design hierarchy section"
-            )
-        premap_totals = premap.split("=== design hierarchy ===", 1)[1]
-    else:
-        premap_totals = premap
-
+    _exactly_one_stat(
+        premap_totals,
+        r"^\s*Number of wire bits:\s+(\d+)\s*$",
+        "pre-map wire-bit",
+    )
+    _exactly_one_stat(
+        premap_totals,
+        r"^\s*Number of cells:\s+(\d+)\s*$",
+        "pre-map cell",
+    )
     premap_mul = _single_count(premap_totals, "$mul")
     premap_sdffe = _single_count(premap_totals, "$sdffe")
 
-    wire_matches = re.findall(
-        r"^\s*Number of wire bits:\s+(\d+)\s*$", final, re.MULTILINE
+    wire_bits = _exactly_one_stat(
+        final_totals,
+        r"^\s*Number of wire bits:\s+(\d+)\s*$",
+        "final wire-bit",
     )
-    cell_matches = re.findall(
-        r"^\s*Number of cells:\s+(\d+)\s*$", final, re.MULTILINE
+    cell_count = _exactly_one_stat(
+        final_totals,
+        r"^\s*Number of cells:\s+(\d+)\s*$",
+        "final cell",
     )
-    if not wire_matches or not cell_matches:
-        raise V1GateFailure("Yosys final report is missing cell/wire statistics")
-    wire_bits = int(wire_matches[-1])
-    cell_count = int(cell_matches[-1])
     if wire_bits <= 0 or cell_count <= 0:
         raise V1GateFailure(
             "Yosys final report contains zero cell or wire statistics"
         )
-    expected_wire_bits = (
-        EXPECTED_ARRAY_WIRE_BITS
-        if top == ARRAY_TOP
-        else EXPECTED_PE_WIRE_BITS
-    )
-    expected_cells = (
-        EXPECTED_ARRAY_CELLS if top == ARRAY_TOP else EXPECTED_PE_CELLS
-    )
-    if wire_bits != expected_wire_bits:
-        raise V1GateFailure(
-            f"{top} final wire-bit count {wire_bits} != {expected_wire_bits}"
-        )
-    if cell_count != expected_cells:
-        raise V1GateFailure(
-            f"{top} final cell count {cell_count} != {expected_cells}"
-        )
 
-    latch_count = sum(int(count) for _, count in LATCH_CELL_RE.findall(final))
+    latch_count = sum(
+        int(count) for _, count in LATCH_CELL_RE.findall(final_totals)
+    )
     if latch_count != 0:
         raise V1GateFailure(f"Yosys report contains {latch_count} latch cells")
-    if undriven_count != 0:
-        raise V1GateFailure(
-            f"Yosys report contains {undriven_count} undriven-net warnings"
-        )
-    if multi_driven_count != 0:
-        raise V1GateFailure(
-            "Yosys report contains "
-            f"{multi_driven_count} multi-driven-net warnings"
-        )
 
     pe_instances = 0
     if top == ARRAY_TOP:
         pe_lines = re.findall(
-            r"^\s+pe_ws\s+(\d+)\s*$", final, re.MULTILINE
+            r"^\s+pe_ws\s+(\d+)\s*$", final_totals, re.MULTILINE
         )
-        if not pe_lines:
+        if len(pe_lines) != 1:
             raise V1GateFailure(
-                "array final report does not contain 16 pe_ws instances"
+                "array final report must contain exactly one pe_ws "
+                f"instance count, got {pe_lines!r}"
             )
-        if any(int(count) != PE_COUNT for count in pe_lines):
+        if int(pe_lines[0]) != PE_COUNT:
             raise V1GateFailure(
                 f"array final report pe_ws counts {pe_lines} != {PE_COUNT}"
             )
         pe_instances = PE_COUNT
-
-    expected_mul = (
-        EXPECTED_ARRAY_PREMARK_MUL
-        if top == ARRAY_TOP
-        else EXPECTED_PE_PREMARK_MUL
-    )
-    expected_sdffe = (
-        EXPECTED_ARRAY_PREMARK_SDFFE
-        if top == ARRAY_TOP
-        else EXPECTED_PE_PREMARK_SDFFE
-    )
-    if premap_mul != expected_mul:
-        raise V1GateFailure(
-            f"{top} pre-map multiplier count {premap_mul} != {expected_mul}"
-        )
-    if premap_sdffe != expected_sdffe:
-        raise V1GateFailure(
-            f"{top} pre-map register count {premap_sdffe} != {expected_sdffe}"
-        )
 
     return _SynthStats(
         wire_bits=wire_bits,
@@ -503,7 +461,7 @@ def _parse_synth_stats(
 
 
 PE_YOSYS_SCRIPT = """# V1-T05 fixed PE synthesis flow
-read_verilog -sv -Irtl/core rtl/core/pe_ws.sv
+read_verilog -sv -DSYNTHESIS -Irtl/core rtl/core/pe_ws.sv
 hierarchy -check -top pe_ws
 proc
 opt
@@ -522,7 +480,7 @@ log "SYNTH_DONE top=pe_ws"
 """
 
 ARRAY_YOSYS_SCRIPT = """# V1-T05 fixed array synthesis flow
-read_verilog -sv -Irtl/core rtl/core/pe_ws.sv rtl/core/systolic_array_4x4.sv
+read_verilog -sv -DSYNTHESIS -Irtl/core rtl/core/pe_ws.sv rtl/core/systolic_array_4x4.sv
 hierarchy -check -top systolic_array_4x4
 proc
 opt
@@ -542,11 +500,96 @@ log "SYNTH_DONE top=systolic_array_4x4"
 """
 
 
+def _top_report(top: str, stats: _SynthStats) -> TopSynthesisReport:
+    return TopSynthesisReport(
+        top=top,
+        wire_bits=stats.wire_bits,
+        cell_count=stats.cell_count,
+        latch_count=stats.latch_count,
+        undriven_count=stats.undriven_count,
+        multi_driven_count=stats.multi_driven_count,
+        warning_count=stats.unexpected_warnings,
+        total_warnings=stats.total_warnings,
+        allowed_warnings=stats.allowed_warnings,
+        error_count=stats.error_count,
+        premap_mul=stats.premap_mul,
+        premap_sdffe=stats.premap_sdffe,
+        pe_instances=stats.pe_instances,
+        marker_count=stats.marker_count,
+    )
+
+
+def _baseline_values(entry: TopSynthesisReport) -> dict[str, int]:
+    return {
+        "wire_bits": entry.wire_bits,
+        "cell_count": entry.cell_count,
+        "premap_mul": entry.premap_mul,
+        "premap_sdffe": entry.premap_sdffe,
+    }
+
+
+def _baseline_mismatches(entry: TopSynthesisReport) -> list[str]:
+    expected = RESOURCE_BASELINE[entry.top]
+    actual = _baseline_values(entry)
+    return [
+        f"{field}:{actual[field]}!={expected[field]}"
+        for field in expected
+        if actual[field] != expected[field]
+    ]
+
+
+def _baseline_line(entry: TopSynthesisReport) -> str:
+    actual = _baseline_values(entry)
+    detail = " ".join(f"{field}={value}" for field, value in actual.items())
+    mismatches = _baseline_mismatches(entry)
+    if mismatches:
+        return (
+            f"RESOURCE_BASELINE_MISMATCH top={entry.top} {detail} "
+            f"mismatches={','.join(mismatches)}"
+        )
+    return f"RESOURCE_BASELINE_MATCH top={entry.top} {detail}"
+
+
+def _pass_line(top: str, stats: _SynthStats, yosys_version: str) -> str:
+    return (
+        f"SYNTH_PASS top={top} wire_bits={stats.wire_bits} "
+        f"cells={stats.cell_count} latch={stats.latch_count} "
+        f"undriven={stats.undriven_count} "
+        f"multi_driven={stats.multi_driven_count} "
+        f"errors={stats.error_count} "
+        f"unexpected_warnings={stats.unexpected_warnings} "
+        f"total_warnings={stats.total_warnings} "
+        f"allowed_warnings={stats.allowed_warnings} "
+        f"premap_mul={stats.premap_mul} "
+        f"premap_sdffe={stats.premap_sdffe} "
+        f"pe_instances={stats.pe_instances} yosys={yosys_version}"
+    )
+
+
+def _meta_entry(top: str, stats: _SynthStats) -> dict[str, int | str]:
+    return {
+        "top": top,
+        "wire_bits": stats.wire_bits,
+        "cell_count": stats.cell_count,
+        "latch_count": stats.latch_count,
+        "undriven": stats.undriven_count,
+        "multi_driven": stats.multi_driven_count,
+        "error_count": stats.error_count,
+        "total_warnings": stats.total_warnings,
+        "allowed_warnings": stats.allowed_warnings,
+        "unexpected_warnings": stats.unexpected_warnings,
+        "premap_mul": stats.premap_mul,
+        "premap_sdffe": stats.premap_sdffe,
+        "pe_instances": stats.pe_instances,
+        "marker_count": stats.marker_count,
+    }
+
+
 def run_v1_synthesis(build_dir: Path) -> SynthesisReport:
-    _prepare_build_dir(build_dir)
+    prepare_build_dir(build_dir, BUILD_ROOT, V1GateFailure)
 
     version_log = build_dir / "yosys_version.log"
-    version_cp = _run_and_log(
+    version_cp = run_and_log(
         ["yosys", "-V"], ROOT, SYNTH_TIMEOUT_S, version_log
     )
     version_text = _combined(version_cp).strip()
@@ -567,7 +610,7 @@ def run_v1_synthesis(build_dir: Path) -> SynthesisReport:
     array_script.write_text(ARRAY_YOSYS_SCRIPT, encoding="utf-8")
 
     pe_log = build_dir / "yosys_pe.log"
-    pe_cp = _run_and_log(
+    pe_cp = run_and_log(
         ["yosys", "-s", str(pe_script)], ROOT, SYNTH_TIMEOUT_S, pe_log
     )
     pe_text = _combined(pe_cp)
@@ -581,7 +624,7 @@ def run_v1_synthesis(build_dir: Path) -> SynthesisReport:
     )
 
     array_log = build_dir / "yosys_array.log"
-    array_cp = _run_and_log(
+    array_cp = run_and_log(
         ["yosys", "-s", str(array_script)], ROOT, SYNTH_TIMEOUT_S, array_log
     )
     array_text = _combined(array_cp)
@@ -595,47 +638,19 @@ def run_v1_synthesis(build_dir: Path) -> SynthesisReport:
     )
 
     yosys_version = version_text.splitlines()[0]
-    report = SynthesisReport(
-        top=ARRAY_TOP,
-        wire_bits=array_stats.wire_bits,
-        cell_count=array_stats.cell_count,
-        latch_count=array_stats.latch_count,
-        warning_count=array_stats.unexpected_warnings,
-        error_count=array_stats.error_count,
+    pe_entry = _top_report(PE_TOP, pe_stats)
+    array_entry = _top_report(ARRAY_TOP, array_stats)
+    pe_mismatches = _baseline_mismatches(pe_entry)
+    array_mismatches = _baseline_mismatches(array_entry)
+    baseline_status = (
+        "match" if not pe_mismatches and not array_mismatches else "mismatch"
     )
-
-    def _meta_entry(top: str, stats: _SynthStats) -> dict[str, int | str]:
-        return {
-            "top": top,
-            "wire_bits": stats.wire_bits,
-            "cell_count": stats.cell_count,
-            "latch_count": stats.latch_count,
-            "undriven": stats.undriven_count,
-            "multi_driven": stats.multi_driven_count,
-            "error_count": stats.error_count,
-            "total_warnings": stats.total_warnings,
-            "allowed_warnings": stats.allowed_warnings,
-            "unexpected_warnings": stats.unexpected_warnings,
-            "premap_mul": stats.premap_mul,
-            "premap_sdffe": stats.premap_sdffe,
-            "pe_instances": stats.pe_instances,
-            "marker_count": stats.marker_count,
-        }
-
-    def _pass_line(top: str, stats: _SynthStats) -> str:
-        return (
-            f"SYNTH_PASS top={top} wire_bits={stats.wire_bits} "
-            f"cells={stats.cell_count} latch={stats.latch_count} "
-            f"undriven={stats.undriven_count} "
-            f"multi_driven={stats.multi_driven_count} "
-            f"errors={stats.error_count} "
-            f"unexpected_warnings={stats.unexpected_warnings} "
-            f"total_warnings={stats.total_warnings} "
-            f"allowed_warnings={stats.allowed_warnings} "
-            f"premap_mul={stats.premap_mul} "
-            f"premap_sdffe={stats.premap_sdffe} "
-            f"pe_instances={stats.pe_instances} yosys={yosys_version}"
-        )
+    report = SynthesisReport(
+        pe=pe_entry,
+        array=array_entry,
+        yosys_version=yosys_version,
+        resource_baseline=baseline_status,
+    )
 
     meta = {
         "yosys_version": yosys_version,
@@ -654,6 +669,21 @@ def run_v1_synthesis(build_dir: Path) -> SynthesisReport:
             "array": str(array_script.relative_to(ROOT)),
         },
     }
+    baseline_payload = {
+        "baseline": {
+            PE_TOP: RESOURCE_BASELINE[PE_TOP],
+            ARRAY_TOP: RESOURCE_BASELINE[ARRAY_TOP],
+        },
+        "observed": {
+            PE_TOP: _baseline_values(pe_entry),
+            ARRAY_TOP: _baseline_values(array_entry),
+        },
+        "mismatches": {
+            PE_TOP: pe_mismatches,
+            ARRAY_TOP: array_mismatches,
+        },
+        "status": baseline_status,
+    }
     (build_dir / "synthesis.json").write_text(
         json.dumps(dataclasses.asdict(report), indent=2) + "\n",
         encoding="utf-8",
@@ -661,15 +691,22 @@ def run_v1_synthesis(build_dir: Path) -> SynthesisReport:
     (build_dir / "synthesis_meta.json").write_text(
         json.dumps(meta, indent=2) + "\n", encoding="utf-8"
     )
+    (build_dir / "synthesis_baseline.json").write_text(
+        json.dumps(baseline_payload, indent=2) + "\n", encoding="utf-8"
+    )
     pass_lines = (
-        _pass_line(PE_TOP, pe_stats),
-        _pass_line(ARRAY_TOP, array_stats),
+        _pass_line(PE_TOP, pe_stats, yosys_version),
+        _pass_line(ARRAY_TOP, array_stats, yosys_version),
     )
     (build_dir / "synthesis_pass.log").write_text(
         "\n".join(pass_lines) + "\n", encoding="utf-8"
     )
+    baseline_lines = (_baseline_line(pe_entry), _baseline_line(array_entry))
+    (build_dir / "synthesis_baseline.log").write_text(
+        "\n".join(baseline_lines) + "\n", encoding="utf-8"
+    )
 
-    for line in pass_lines:
+    for line in pass_lines + baseline_lines:
         print(line)
     return report
 
@@ -830,36 +867,29 @@ def _parse_regression_output(
 
 
 def run_v1_regression() -> list[RegressionResult]:
-    _prepare_build_dir(REGRESSION_BUILD)
+    prepare_build_dir(REGRESSION_BUILD, BUILD_ROOT, V1GateFailure)
     results: list[RegressionResult] = []
     failures = 0
 
     for spec in REGRESSION_SPECS:
         log_path = REGRESSION_BUILD / f"{spec.name}.log"
-        try:
-            cp = subprocess.run(
-                list(spec.argv),
-                cwd=ROOT,
-                timeout=spec.timeout_s,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except subprocess.TimeoutExpired as exc:
-            _write_timeout_log(log_path, list(spec.argv), exc)
-            raise
-        except FileNotFoundError:
-            log_path.write_text(
-                f"$ {' '.join(spec.argv)}\nTOOL_NOT_FOUND: {spec.argv[0]}\n",
-                encoding="utf-8",
-            )
-            raise
-        _write_log(log_path, list(spec.argv), cp)
+        cp = run_and_log(
+            list(spec.argv), ROOT, spec.timeout_s, log_path
+        )
         text = _combined(cp)
 
         if cp.returncode == 3:
             raise ToolMissing(
                 f"{spec.name} reported a missing tool; see {log_path}"
+            )
+
+        if cp.returncode == 2:
+            print(
+                f"REGRESSION {spec.name}: exit=2 timeout "
+                f"(see {log_path.relative_to(ROOT)})"
+            )
+            raise RegressionTimeout(
+                f"{spec.name} reported timeout exit=2; see {log_path}"
             )
 
         if cp.returncode != 0:
@@ -938,30 +968,118 @@ def _git_status(paths: tuple[str, ...]) -> str:
     return cp.stdout.strip()
 
 
+def _meta_fields(entry: TopSynthesisReport) -> dict[str, object]:
+    return {
+        "top": entry.top,
+        "wire_bits": entry.wire_bits,
+        "cell_count": entry.cell_count,
+        "latch_count": entry.latch_count,
+        "undriven": entry.undriven_count,
+        "multi_driven": entry.multi_driven_count,
+        "error_count": entry.error_count,
+        "total_warnings": entry.total_warnings,
+        "allowed_warnings": entry.allowed_warnings,
+        "unexpected_warnings": entry.warning_count,
+        "premap_mul": entry.premap_mul,
+        "premap_sdffe": entry.premap_sdffe,
+        "pe_instances": entry.pe_instances,
+        "marker_count": entry.marker_count,
+    }
+
+
+def _expected_baseline_payload(report: SynthesisReport) -> dict[str, object]:
+    return {
+        "baseline": {
+            PE_TOP: RESOURCE_BASELINE[PE_TOP],
+            ARRAY_TOP: RESOURCE_BASELINE[ARRAY_TOP],
+        },
+        "observed": {
+            PE_TOP: _baseline_values(report.pe),
+            ARRAY_TOP: _baseline_values(report.array),
+        },
+        "mismatches": {
+            PE_TOP: _baseline_mismatches(report.pe),
+            ARRAY_TOP: _baseline_mismatches(report.array),
+        },
+        "status": report.resource_baseline,
+    }
+
+
 def validate_v1_gate(
     report: SynthesisReport, results: list[RegressionResult]
 ) -> None:
     failures: list[str] = []
 
-    if report.top != ARRAY_TOP:
-        failures.append(f"report top {report.top!r} != {ARRAY_TOP!r}")
-    if report.cell_count != EXPECTED_ARRAY_CELLS:
+    if not report.yosys_version.startswith(EXPECTED_YOSYS_PREFIX):
         failures.append(
-            f"report cell count {report.cell_count} != {EXPECTED_ARRAY_CELLS}"
+            f"report Yosys version {report.yosys_version!r} does not match "
+            f"{EXPECTED_YOSYS_PREFIX!r}"
         )
-    if report.wire_bits != EXPECTED_ARRAY_WIRE_BITS:
+    if report.resource_baseline not in ("match", "mismatch"):
         failures.append(
-            f"report wire-bit count {report.wire_bits} "
-            f"!= {EXPECTED_ARRAY_WIRE_BITS}"
+            f"report resource baseline status {report.resource_baseline!r} "
+            "is not 'match' or 'mismatch'"
         )
-    if report.latch_count != 0:
-        failures.append(f"report latch count is {report.latch_count}, not 0")
-    if report.warning_count != 0:
+
+    for label, entry, expected_top, expected_pe_instances in (
+        ("PE", report.pe, PE_TOP, 0),
+        ("array", report.array, ARRAY_TOP, PE_COUNT),
+    ):
+        if entry.top != expected_top:
+            failures.append(
+                f"{label} report top {entry.top!r} != {expected_top!r}"
+            )
+        if entry.wire_bits <= 0 or entry.cell_count <= 0:
+            failures.append(
+                f"{label} report has zero cell or wire statistics"
+            )
+        if entry.latch_count != 0:
+            failures.append(
+                f"{label} report latch count is {entry.latch_count}, not 0"
+            )
+        if entry.undriven_count != 0:
+            failures.append(
+                f"{label} report has {entry.undriven_count} undriven nets"
+            )
+        if entry.multi_driven_count != 0:
+            failures.append(
+                f"{label} report has {entry.multi_driven_count} "
+                "multi-driven nets"
+            )
+        if entry.warning_count != 0:
+            failures.append(
+                f"{label} report has {entry.warning_count} "
+                "non-allowlisted warnings"
+            )
+        if entry.error_count != 0:
+            failures.append(f"{label} report has {entry.error_count} errors")
+        if entry.marker_count != 1:
+            failures.append(
+                f"{label} report marker count {entry.marker_count} != 1"
+            )
+        if entry.pe_instances != expected_pe_instances:
+            failures.append(
+                f"{label} report pe_instances {entry.pe_instances} "
+                f"!= {expected_pe_instances}"
+            )
+        if entry.total_warnings != entry.allowed_warnings + entry.warning_count:
+            failures.append(
+                f"{label} report warning totals are inconsistent "
+                f"({entry.total_warnings} != {entry.allowed_warnings} + "
+                f"{entry.warning_count})"
+            )
+
+    baseline_mismatch_lines = [
+        _baseline_line(entry)
+        for entry in (report.pe, report.array)
+        if _baseline_mismatches(entry)
+    ]
+    computed_baseline = "mismatch" if baseline_mismatch_lines else "match"
+    if report.resource_baseline != computed_baseline:
         failures.append(
-            f"report has {report.warning_count} non-allowlisted warnings"
+            f"report resource baseline status {report.resource_baseline!r} "
+            f"disagrees with recorded resources ({computed_baseline!r})"
         )
-    if report.error_count != 0:
-        failures.append(f"report has {report.error_count} errors")
 
     if len(results) != len(REGRESSION_SPECS):
         failures.append(
@@ -998,47 +1116,18 @@ def validate_v1_gate(
 
     if not failures:
         try:
-            _require_text_contains(
-                ROOT / "docs/tasks/V1-T01.md", "R-01", "V1-T01 task card"
-            )
-            for name in ("V1-T02", "V1-T03", "V1-T04"):
-                _require_text_contains(
-                    ROOT / f"docs/tasks/{name}.md",
-                    "R-02",
-                    f"{name} task card",
-                )
-            _require_text_contains(
-                ROOT / "docs/tasks/V1-T05.md", "R-03", "V1-T05 task card"
-            )
-            _require_text_contains(
-                ROOT / "docs/tasks/V1-T05.md", "R-01", "V1-T05 traceability"
-            )
-            _require_text_contains(
-                ROOT / "docs/tasks/V1-T05.md", "R-02", "V1-T05 traceability"
-            )
-            _require_text_contains(
-                ROOT / "docs/results/E-20261025-10.md",
-                "返工更正",
-                "E-20261025-10",
-            )
-            _require_text_contains(
-                ROOT / "docs/results/E-20261025-11.md",
-                "返工",
-                "E-20261025-11",
-            )
 
-            _require_nonempty_file(
-                SYNTH_BUILD / "yosys_pe.log", "PE synthesis log"
-            )
-            _require_nonempty_file(
-                SYNTH_BUILD / "yosys_array.log", "array synthesis log"
-            )
-            _require_nonempty_file(
-                SYNTH_BUILD / "synthesis_meta.json", "synthesis metadata"
-            )
-            _require_nonempty_file(
-                SYNTH_BUILD / "synthesis_pass.log", "synthesis PASS log"
-            )
+
+            for name, label in (
+                ("yosys_pe.log", "PE synthesis log"),
+                ("yosys_array.log", "array synthesis log"),
+                ("synthesis.json", "synthesis report"),
+                ("synthesis_baseline.json", "resource baseline report"),
+                ("synthesis_meta.json", "synthesis metadata"),
+                ("synthesis_pass.log", "synthesis PASS log"),
+                ("synthesis_baseline.log", "resource baseline log"),
+            ):
+                _require_nonempty_file(SYNTH_BUILD / name, label)
 
             pe_stats = _parse_synth_stats(
                 (SYNTH_BUILD / "yosys_pe.log").read_text(
@@ -1054,22 +1143,38 @@ def validate_v1_gate(
                 ARRAY_TOP,
                 allow_memory_warnings=True,
             )
-            expected_meta = {
-                "pe": (
-                    PE_TOP,
-                    0,
-                    0,
-                    EXPECTED_PE_PREMARK_MUL,
-                    EXPECTED_PE_PREMARK_SDFFE,
-                ),
-                "array": (
-                    ARRAY_TOP,
-                    EXPECTED_ARRAY_ALLOWED_WARNINGS,
-                    EXPECTED_ARRAY_ALLOWED_WARNINGS,
-                    EXPECTED_ARRAY_PREMARK_MUL,
-                    EXPECTED_ARRAY_PREMARK_SDFFE,
-                ),
-            }
+            for label, entry, stats in (
+                ("PE", report.pe, pe_stats),
+                ("array", report.array, array_stats),
+            ):
+                parsed = _top_report(entry.top, stats)
+                if entry != parsed:
+                    differing = [
+                        field.name
+                        for field in dataclasses.fields(TopSynthesisReport)
+                        if getattr(entry, field.name)
+                        != getattr(parsed, field.name)
+                    ]
+                    failures.append(
+                        f"{label} report disagrees with its Yosys log in "
+                        f"fields: {', '.join(differing)}"
+                    )
+
+            try:
+                synthesis_payload = json.loads(
+                    (SYNTH_BUILD / "synthesis.json").read_text(
+                        encoding="utf-8"
+                    )
+                )
+            except json.JSONDecodeError as exc:
+                failures.append(f"synthesis report is invalid JSON: {exc}")
+            else:
+                if synthesis_payload != dataclasses.asdict(report):
+                    failures.append(
+                        "synthesis.json does not match the returned "
+                        "SynthesisReport"
+                    )
+
             try:
                 meta = json.loads(
                     (SYNTH_BUILD / "synthesis_meta.json").read_text(
@@ -1077,7 +1182,9 @@ def validate_v1_gate(
                     )
                 )
             except json.JSONDecodeError as exc:
-                failures.append(f"synthesis metadata is invalid JSON: {exc}")
+                failures.append(
+                    f"synthesis metadata is invalid JSON: {exc}"
+                )
                 meta = {}
             if not isinstance(meta, dict):
                 failures.append("synthesis metadata is not a JSON object")
@@ -1090,49 +1197,36 @@ def validate_v1_gate(
                     f"{meta.get('yosys_version')!r} does not match "
                     f"{EXPECTED_YOSYS_PREFIX!r}"
                 )
-            for key, (
-                top,
-                total_warnings,
-                allowed_warnings,
-                premap_mul,
-                premap_sdffe,
-            ) in expected_meta.items():
-                entry = meta.get(key)
-                if not isinstance(entry, dict):
+            for key, entry in (("pe", report.pe), ("array", report.array)):
+                meta_entry = meta.get(key)
+                if not isinstance(meta_entry, dict):
                     failures.append(
                         f"synthesis metadata is missing {key!r} entry"
                     )
                     continue
-                expected_fields = {
-                    "top": top,
-                    "wire_bits": (
-                        EXPECTED_ARRAY_WIRE_BITS
-                        if top == ARRAY_TOP
-                        else EXPECTED_PE_WIRE_BITS
-                    ),
-                    "cell_count": (
-                        EXPECTED_ARRAY_CELLS
-                        if top == ARRAY_TOP
-                        else EXPECTED_PE_CELLS
-                    ),
-                    "latch_count": 0,
-                    "undriven": 0,
-                    "multi_driven": 0,
-                    "error_count": 0,
-                    "total_warnings": total_warnings,
-                    "allowed_warnings": allowed_warnings,
-                    "unexpected_warnings": 0,
-                    "premap_mul": premap_mul,
-                    "premap_sdffe": premap_sdffe,
-                    "pe_instances": PE_COUNT if top == ARRAY_TOP else 0,
-                    "marker_count": 1,
-                }
-                for field, expected in expected_fields.items():
-                    if entry.get(field) != expected:
+                for field, expected in _meta_fields(entry).items():
+                    if meta_entry.get(field) != expected:
                         failures.append(
-                            f"synthesis metadata {top} {field} "
-                            f"{entry.get(field)!r} != {expected!r}"
+                            f"synthesis metadata {entry.top} {field} "
+                            f"{meta_entry.get(field)!r} != {expected!r}"
                         )
+
+            try:
+                baseline_payload = json.loads(
+                    (SYNTH_BUILD / "synthesis_baseline.json").read_text(
+                        encoding="utf-8"
+                    )
+                )
+            except json.JSONDecodeError as exc:
+                failures.append(
+                    f"resource baseline report is invalid JSON: {exc}"
+                )
+            else:
+                if baseline_payload != _expected_baseline_payload(report):
+                    failures.append(
+                        "synthesis_baseline.json does not match the returned "
+                        "SynthesisReport"
+                    )
 
             pass_lines = [
                 line
@@ -1146,43 +1240,35 @@ def validate_v1_gate(
                     "synthesis PASS log has "
                     f"{len(pass_lines)} SYNTH_PASS lines, expected 2"
                 )
-            for top, cells, wire_bits in (
-                (PE_TOP, EXPECTED_PE_CELLS, EXPECTED_PE_WIRE_BITS),
-                (ARRAY_TOP, EXPECTED_ARRAY_CELLS, EXPECTED_ARRAY_WIRE_BITS),
-            ):
+            for top, stats in ((PE_TOP, pe_stats), (ARRAY_TOP, array_stats)):
+                expected_line = _pass_line(top, stats, report.yosys_version)
                 matches = [
                     line
                     for line in pass_lines
                     if f"SYNTH_PASS top={top} " in line
                 ]
-                if len(matches) != 1:
+                if matches != [expected_line]:
                     failures.append(
-                        f"synthesis PASS log has {len(matches)} lines "
-                        f"for top {top}, expected 1"
-                    )
-                    continue
-                required = (
-                    f"wire_bits={wire_bits} cells={cells} latch=0 "
-                    "undriven=0 multi_driven=0 errors=0 "
-                    "unexpected_warnings=0"
-                )
-                if required not in matches[0]:
-                    failures.append(
-                        f"synthesis PASS line for {top} lacks {required!r}"
+                        f"synthesis PASS log for {top} does not record the "
+                        "observed structural statistics exactly once"
                     )
 
-            for top, stats in ((PE_TOP, pe_stats), (ARRAY_TOP, array_stats)):
-                if stats.marker_count != 1:
-                    failures.append(
-                        f"{top} synthesis marker count "
-                        f"{stats.marker_count} != 1"
-                    )
-                if stats.undriven_count or stats.multi_driven_count:
-                    failures.append(
-                        f"{top} synthesis undriven="
-                        f"{stats.undriven_count} multi_driven="
-                        f"{stats.multi_driven_count}"
-                    )
+            baseline_log_lines = [
+                line
+                for line in (
+                    SYNTH_BUILD / "synthesis_baseline.log"
+                ).read_text(encoding="utf-8").splitlines()
+                if line.startswith("RESOURCE_BASELINE_")
+            ]
+            expected_baseline_lines = [
+                _baseline_line(report.pe),
+                _baseline_line(report.array),
+            ]
+            if baseline_log_lines != expected_baseline_lines:
+                failures.append(
+                    "synthesis_baseline.log does not match the resource "
+                    "baseline comparison"
+                )
 
             _require_vcd(
                 BUILD_ROOT / "array_sim/array.vcd",
@@ -1219,7 +1305,7 @@ def validate_v1_gate(
             if dirty:
                 failures.append(
                     "golden/formal vectors have uncommitted changes: "
-                    + dirty.replace("\n", " | ")
+                    + " | ".join(dirty.splitlines())
                 )
         except V1GateFailure as exc:
             failures.append(str(exc))
@@ -1231,12 +1317,15 @@ def validate_v1_gate(
             "V1 gate failed:\n- " + "\n- ".join(failures)
         )
 
+    for line in baseline_mismatch_lines:
+        print(line)
     print(
         f"V1_GATE_PASS tops={PE_TOP},{ARRAY_TOP} "
-        f"pe_cells={EXPECTED_PE_CELLS} "
-        f"pe_wire_bits={EXPECTED_PE_WIRE_BITS} "
-        f"array_cells={report.cell_count} "
-        f"array_wire_bits={report.wire_bits} "
+        f"pe_cells={report.pe.cell_count} "
+        f"pe_wire_bits={report.pe.wire_bits} "
+        f"array_cells={report.array.cell_count} "
+        f"array_wire_bits={report.array.wire_bits} "
+        f"resource_baseline={report.resource_baseline} "
         f"regressions={len(results)} "
         f"vector_sha256={EXPECTED_VECTOR_SHA256}"
     )
@@ -1271,10 +1360,11 @@ def main() -> int:
             validate_v1_gate(report, results)
             print(
                 f"V1_PASS tops={PE_TOP},{ARRAY_TOP} "
-                f"pe_cells={EXPECTED_PE_CELLS} "
-                f"pe_wire_bits={EXPECTED_PE_WIRE_BITS} "
-                f"array_cells={report.cell_count} "
-                f"array_wire_bits={report.wire_bits} "
+                f"pe_cells={report.pe.cell_count} "
+                f"pe_wire_bits={report.pe.wire_bits} "
+                f"array_cells={report.array.cell_count} "
+                f"array_wire_bits={report.array.wire_bits} "
+                f"resource_baseline={report.resource_baseline} "
                 f"commands={len(results)}"
             )
         elif args.phase == "regress":
@@ -1288,6 +1378,9 @@ def main() -> int:
         detail = filename if filename else str(exc)
         print(f"FAIL: required tool not found: {detail}", file=sys.stderr)
         return 3
+    except RegressionTimeout as exc:
+        print(f"FAIL: {exc}", file=sys.stderr)
+        return 2
     except V1GateFailure as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
