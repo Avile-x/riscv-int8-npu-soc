@@ -41,6 +41,8 @@ VERSION_TIMEOUT_S = 30.0
 FIRMWARE_TIMEOUT_S = 180.0
 VERILATOR_TIMEOUT_S = 900.0
 RUN_TIMEOUT_S = 120.0
+NEGATIVE_RUN_TIMEOUT_S = 5.0
+NEGATIVE_FORCED_FAIL_ID = 9
 
 PASS_RE = re.compile(r"^IBEX_SMOKE_PASS checks=(\d+)$", re.MULTILINE)
 FAIL_RE = re.compile(r"^IBEX_SMOKE_FAIL status=(\d+)$", re.MULTILINE)
@@ -171,6 +173,15 @@ def _check_verilator(lock: dict) -> tuple[Path, str]:
     return path, line
 
 
+def _is_timeout_exception(exc: BaseException) -> bool:
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return True
+    reason = getattr(exc, "reason", None)
+    if isinstance(reason, BaseException) and reason is not exc:
+        return _is_timeout_exception(reason)
+    return False
+
+
 def _download(url: str, dest: Path, sha256: str, size: int, label: str) -> Path:
     if dest.is_file():
         if dest.stat().st_size != size or _sha256(dest) != sha256:
@@ -183,36 +194,51 @@ def _download(url: str, dest: Path, sha256: str, size: int, label: str) -> Path:
     deadline = time.monotonic() + FETCH_DEADLINE_S
     total = 0
     try:
-        with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT_S) as response:
-            with part.open("wb") as handle:
-                while True:
-                    if time.monotonic() > deadline:
-                        raise IbexTimeout(
-                            f"download of {label} exceeded {FETCH_DEADLINE_S}s"
-                        )
-                    chunk = response.read(1 << 20)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > size:
-                        raise IbexGateFailure(
-                            f"{label} download exceeds locked size {size}"
-                        )
-                    handle.write(chunk)
-    except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as exc:
+        try:
+            with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT_S) as response:
+                with part.open("wb") as handle:
+                    while True:
+                        if time.monotonic() > deadline:
+                            raise IbexTimeout(
+                                f"download of {label} exceeded "
+                                f"{FETCH_DEADLINE_S}s"
+                            )
+                        chunk = response.read(1 << 20)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > size:
+                            raise IbexGateFailure(
+                                f"{label} download exceeds locked size {size}"
+                            )
+                        handle.write(chunk)
+        except IbexTimeout:
+            raise
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            socket.timeout,
+            OSError,
+        ) as exc:
+            if _is_timeout_exception(exc):
+                raise IbexTimeout(
+                    f"download of {label} from {url} timed out: {exc}; "
+                    f"pre-place the verified file at {dest} to run offline"
+                ) from exc
+            raise ToolMissing(
+                f"cannot fetch {label} from {url}: {exc}; "
+                f"pre-place the verified file at {dest} to run offline"
+            ) from exc
+        actual = _sha256(part)
+        if total != size or actual != sha256:
+            raise IbexGateFailure(
+                f"{label} download integrity failure: size={total} "
+                f"sha256={actual} != {size}/{sha256}"
+            )
+        part.replace(dest)
+    except BaseException:
         part.unlink(missing_ok=True)
-        raise ToolMissing(
-            f"cannot fetch {label} from {url}: {exc}; "
-            f"pre-place the verified file at {dest} to run offline"
-        ) from exc
-    if total != size or _sha256(part) != sha256:
-        actual = _sha256(part) if part.is_file() else "missing"
-        part.unlink(missing_ok=True)
-        raise IbexGateFailure(
-            f"{label} download integrity failure: size={total} "
-            f"sha256={actual} != {size}/{sha256}"
-        )
-    part.replace(dest)
+        raise
     return dest
 
 
@@ -672,12 +698,18 @@ def _check_firmware_elf(
 
 
 def _build_firmware(
-    state: DependencyState, build_dir: Path, lock: dict
+    state: DependencyState,
+    build_dir: Path,
+    lock: dict,
+    *,
+    defines: tuple[str, ...] = (),
+    label: str | None = None,
 ) -> tuple[Path, dict[str, object]]:
     firmware = lock["firmware"]
     fw_dir = build_dir / "firmware"
     fw_dir.mkdir(parents=True, exist_ok=True)
-    elf = fw_dir / "ibex_smoke.elf"
+    name = "ibex_smoke" if label is None else f"ibex_smoke_{label}"
+    elf = fw_dir / f"{name}.elf"
     link_ld = FIRMWARE_DIR / "link.ld"
     starts = [FIRMWARE_DIR / "start.S", FIRMWARE_DIR / "main.c"]
     for path in (link_ld, *starts):
@@ -687,13 +719,14 @@ def _build_firmware(
     for directory in state.b_dirs:
         argv += ["-B", str(directory)]
     argv += [str(flag) for flag in firmware["gcc_flags"]]
+    argv += [str(define) for define in defines]
     argv += [
         "-T",
         str(link_ld),
         *(str(path) for path in starts),
         "-o",
         str(elf),
-        f"-Wl,-Map,{fw_dir / 'ibex_smoke.map'}",
+        f"-Wl,-Map,{fw_dir / (name + '.map')}",
     ]
     log_path = build_dir / "firmware_build.log"
     try:
@@ -707,8 +740,11 @@ def _build_firmware(
             f"firmware build failed with exit {cp.returncode}; see {log_path}"
         )
     meta = _check_firmware_elf(state, elf, build_dir, lock)
+    marker = "IBEX_FIRMWARE_PASS"
+    if label is not None:
+        marker = f"IBEX_NEGATIVE_FIRMWARE_PASS variant={label}"
     print(
-        f"IBEX_FIRMWARE_PASS entry={meta['entry']} arch={meta['arch']} "
+        f"{marker} entry={meta['entry']} arch={meta['arch']} "
         f"elf_sha256={meta['sha256']}"
     )
     return elf, meta
@@ -815,14 +851,24 @@ def _clear_run_artifacts(run_dir: Path) -> None:
                 path.unlink()
 
 
-def run_baseline(build_dir: Path, elf: Path) -> None:
+def run_baseline(
+    build_dir: Path,
+    elf: Path,
+    *,
+    run_dir: Path | None = None,
+    timeout_s: float | None = None,
+    extra_args: tuple[str, ...] = (),
+) -> None:
     """Bounded simulation plus real firmware completion/result checks."""
     state = _require_state()
     lock = state.lock
     simulation = lock["simulation"]
     firmware = lock["firmware"]
     expected_checks = int(firmware["expected_checks"])
-    run_dir = build_dir / "run"
+    if run_dir is None:
+        run_dir = build_dir / "run"
+    if timeout_s is None:
+        timeout_s = RUN_TIMEOUT_S
     _clear_run_artifacts(run_dir)
     simulator = build_dir / "obj_dir" / SIMULATOR_NAME
     if not simulator.is_file():
@@ -830,13 +876,17 @@ def run_baseline(build_dir: Path, elf: Path) -> None:
     if not elf.is_file() or elf.stat().st_size == 0:
         raise IbexGateFailure(f"firmware ELF missing or empty: {elf}")
 
-    argv = [str(simulator), str(simulation["meminit_arg"]).format(elf=elf)]
+    argv = [
+        str(simulator),
+        str(simulation["meminit_arg"]).format(elf=elf),
+        *extra_args,
+    ]
     log_path = run_dir / "console.log"
     try:
-        cp = run_and_log(argv, run_dir, RUN_TIMEOUT_S, log_path)
+        cp = run_and_log(argv, run_dir, timeout_s, log_path)
     except subprocess.TimeoutExpired as exc:
         raise IbexTimeout(
-            f"simulation exceeded {RUN_TIMEOUT_S}s; see {log_path}"
+            f"simulation exceeded {timeout_s}s; see {log_path}"
         ) from exc
     except FileNotFoundError as exc:
         raise ToolMissing(f"simulator missing: {simulator}") from exc
@@ -924,12 +974,145 @@ def run_baseline(build_dir: Path, elf: Path) -> None:
     )
 
 
+def run_negative(build_dir: Path) -> None:
+    """Real-CPU negative paths: forced check failure and a non-halting loop."""
+    state = _require_state()
+    lock = state.lock
+    simulator = build_dir / "obj_dir" / SIMULATOR_NAME
+    if not simulator.is_file():
+        raise ToolMissing(f"simulator not built: {simulator}")
+    formal_elf = build_dir / "firmware" / "ibex_smoke.elf"
+    if not formal_elf.is_file():
+        raise ToolMissing(f"formal firmware not built: {formal_elf}")
+    formal_sha256 = _sha256(formal_elf)
+    negative_root = build_dir / "negative"
+    if negative_root.exists():
+        shutil.rmtree(negative_root)
+    negative_root.mkdir(parents=True)
+
+    fail_dir = negative_root / "forced_fail"
+    fail_dir.mkdir()
+    fail_elf, fail_meta = _build_firmware(
+        state,
+        fail_dir,
+        lock,
+        defines=(f"-DIBEX_SMOKE_FORCE_FAIL_ID={NEGATIVE_FORCED_FAIL_ID}",),
+        label="forced_fail",
+    )
+    fail_run = fail_dir / "run"
+    try:
+        run_baseline(
+            build_dir,
+            fail_elf,
+            run_dir=fail_run,
+            timeout_s=NEGATIVE_RUN_TIMEOUT_S,
+        )
+    except IbexGateFailure as exc:
+        fail_reason = str(exc)
+    else:
+        raise IbexGateFailure("forced-fail firmware unexpectedly passed")
+    fail_log = fail_run / "ibex_simple_system.log"
+    if not fail_log.is_file():
+        raise IbexGateFailure("forced-fail firmware produced no SimCtrl log")
+    fail_text = fail_log.read_text(encoding="utf-8", errors="replace")
+    fail_lines = [line for line in fail_text.splitlines() if line.strip()]
+    expected_fail = f"IBEX_SMOKE_FAIL status={NEGATIVE_FORCED_FAIL_ID}"
+    if fail_lines != [expected_fail]:
+        raise IbexGateFailure(
+            f"forced-fail firmware log must contain exactly {expected_fail!r}, "
+            f"got {fail_lines[:4]!r}"
+        )
+    if "IBEX_SMOKE_PASS" in fail_text:
+        raise IbexGateFailure("forced-fail firmware also printed a pass marker")
+    fail_console = (fail_run / "console.log").read_text(
+        encoding="utf-8", errors="replace"
+    )
+    marker = str(lock["simulation"]["termination_marker"])
+    if fail_console.count(marker) != 1:
+        raise IbexGateFailure(
+            "forced-fail simulation did not stop through the SimCtrl halt"
+        )
+    if "IBEX_SMOKE_PASS" not in fail_reason:
+        raise IbexGateFailure(
+            f"forced-fail run failed for an unexpected reason: {fail_reason}"
+        )
+    print(
+        f"IBEX_NEGATIVE_PASS variant=forced_fail exit=1 "
+        f"marker={expected_fail!r} elf_sha256={fail_meta['sha256']}"
+    )
+
+    no_halt_dir = negative_root / "no_halt"
+    no_halt_dir.mkdir()
+    no_halt_elf, no_halt_meta = _build_firmware(
+        state,
+        no_halt_dir,
+        lock,
+        defines=("-DIBEX_SMOKE_NO_HALT",),
+        label="no_halt",
+    )
+    no_halt_run = no_halt_dir / "run"
+    try:
+        run_baseline(
+            build_dir,
+            no_halt_elf,
+            run_dir=no_halt_run,
+            timeout_s=NEGATIVE_RUN_TIMEOUT_S,
+            extra_args=("+ibex_tracer_enable=0",),
+        )
+    except IbexTimeout:
+        pass
+    else:
+        raise IbexGateFailure("no-halt firmware unexpectedly terminated")
+    no_halt_console_path = no_halt_run / "console.log"
+    if not no_halt_console_path.is_file():
+        raise IbexGateFailure(
+            f"no-halt run left no timeout log at {no_halt_console_path}"
+        )
+    no_halt_console = no_halt_console_path.read_text(
+        encoding="utf-8", errors="replace"
+    )
+    expected_timeout = f"TIMEOUT after {NEGATIVE_RUN_TIMEOUT_S}s"
+    if expected_timeout not in no_halt_console:
+        raise IbexGateFailure(
+            f"no-halt log lacks {expected_timeout!r}: "
+            f"{no_halt_console[:400]!r}"
+        )
+    if "cleanup_scope:" not in no_halt_console:
+        raise IbexGateFailure("no-halt log lacks the cleanup scope record")
+    if "+ibex_tracer_enable=0" not in no_halt_console:
+        raise IbexGateFailure(
+            "no-halt run did not request tracer disable; trace growth "
+            "would be unbounded"
+        )
+    if any(no_halt_run.glob("trace_core_*.log")):
+        raise IbexGateFailure(
+            "no-halt run wrote an instruction trace despite disabling it"
+        )
+    if "IBEX_SMOKE_PASS" in no_halt_console:
+        raise IbexGateFailure("no-halt simulation printed a pass marker")
+    no_halt_software_log = no_halt_run / "ibex_simple_system.log"
+    if no_halt_software_log.is_file():
+        no_halt_text = no_halt_software_log.read_text(
+            encoding="utf-8", errors="replace"
+        )
+        if "IBEX_SMOKE_PASS" in no_halt_text or "IBEX_SMOKE_FAIL" in no_halt_text:
+            raise IbexGateFailure(
+                "no-halt firmware wrote a completion marker before timing out"
+            )
+    if _sha256(formal_elf) != formal_sha256:
+        raise IbexGateFailure("negative runs modified the formal firmware ELF")
+    print(
+        f"IBEX_NEGATIVE_PASS variant=no_halt exit=2 "
+        f"timeout={NEGATIVE_RUN_TIMEOUT_S}s elf_sha256={no_halt_meta['sha256']}"
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "phase",
         nargs="?",
-        choices=("deps", "build", "run", "all"),
+        choices=("deps", "build", "run", "negative", "all"),
         default="all",
     )
     parser.add_argument(
@@ -944,11 +1127,13 @@ def main() -> int:
             elf = IBEX_BUILD / "firmware" / "ibex_smoke.elf"
         if args.phase in ("run", "all"):
             run_baseline(IBEX_BUILD, elf)
+        if args.phase in ("negative", "all"):
+            run_negative(IBEX_BUILD)
         if args.phase == "all":
             assert _LAST_RUN is not None
             print(
                 f"IBEX_GATE_PASS top={TOP} "
-                f"checks={_LAST_RUN['checks']} "
+                f"checks={_LAST_RUN['checks']} negative_paths=2 "
                 f"elf_sha256={_LAST_RUN['elf_sha256']} "
                 f"simulator_sha256={_LAST_RUN['simulator_sha256']}"
             )

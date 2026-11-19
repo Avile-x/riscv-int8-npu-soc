@@ -17,6 +17,11 @@
 
 #define SMOKE_CHECKS 65u
 
+/* Test-only build switches used by scripts/check_ibex.py negative paths. */
+#ifdef IBEX_SMOKE_FORCE_FAIL_ID
+#define FORCED_FAIL_ID ((uint32_t)IBEX_SMOKE_FORCE_FAIL_ID)
+#endif
+
 #define FAIL_CHECK_COUNT 250
 #define FAIL_EXCEPTION   254
 
@@ -96,6 +101,11 @@ __attribute__((noreturn)) void platform_finish(int status)
 
 static void check_eq(uint32_t actual, uint32_t expected, uint32_t id)
 {
+#ifdef IBEX_SMOKE_FORCE_FAIL_ID
+    if (id == FORCED_FAIL_ID) {
+        actual ^= 1u;
+    }
+#endif
     if (actual != expected) {
         platform_finish((int)id);
     }
@@ -185,6 +195,12 @@ int main(void)
     if (checks_run != SMOKE_CHECKS) {
         platform_finish(FAIL_CHECK_COUNT);
     }
+
+#ifdef IBEX_SMOKE_NO_HALT
+    for (;;) {
+        __asm__ volatile("nop");
+    }
+#endif
 
     puts_raw("IBEX_SMOKE_PASS checks=");
     put_u32(checks_run);

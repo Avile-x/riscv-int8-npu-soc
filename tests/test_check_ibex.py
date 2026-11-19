@@ -9,13 +9,19 @@ multi-minute RTL build. The real simulator is only accepted in
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import os
 import shutil
+import socket
 import sys
 import tempfile
 import textwrap
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -256,6 +262,168 @@ class ExitCodeTests(unittest.TestCase):
         finally:
             check_ibex.verify_dependencies = saved_verify
             sys.argv = saved_argv
+
+
+class _FakeResponse:
+    def __init__(
+        self,
+        chunks: tuple[bytes, ...] = (),
+        read_error: Exception | None = None,
+        probe=None,
+    ) -> None:
+        self._chunks = list(chunks)
+        self._read_error = read_error
+        self._probe = probe
+
+    def __enter__(self) -> "_FakeResponse":
+        return self
+
+    def __exit__(self, *_exc) -> bool:
+        return False
+
+    def read(self, _size: int) -> bytes:
+        if self._probe is not None:
+            self._probe()
+            self._probe = None
+        if self._read_error is not None:
+            raise self._read_error
+        if self._chunks:
+            return self._chunks.pop(0)
+        return b""
+
+
+class DownloadExceptionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="ibex_download_test_"))
+        self.cache = self.tmp / "cache"
+        lock = json.loads(
+            (ROOT / "deps" / "ibex.lock.json").read_text(encoding="utf-8")
+        )
+        lock["upstream"]["tarball_url"] = "https://example.invalid/ibex.tar.gz"
+        lock["upstream"]["tarball_size"] = 16
+        lock["upstream"]["tarball_sha256"] = "0" * 64
+        self.lock_path = self.tmp / "ibex.lock.json"
+        self.lock_path.write_text(json.dumps(lock), encoding="utf-8")
+        self.cache_name = str(lock["upstream"]["cache_name"])
+        self.part = self.cache / (self.cache_name + ".part")
+        self._saved_state = check_ibex._RESOLVED
+        self._saved_argv = sys.argv
+
+    def tearDown(self) -> None:
+        check_ibex._RESOLVED = self._saved_state
+        sys.argv = self._saved_argv
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _main_exit(
+        self,
+        opener,
+        *,
+        deadline_s: float | None = None,
+        monotonic=None,
+    ) -> tuple[int, str]:
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        env = {"IBEX_DEPS_CACHE": str(self.cache), "IBEX_SRC_DIR": ""}
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(os.environ, env))
+            stack.enter_context(
+                mock.patch.object(
+                    check_ibex,
+                    "_check_verilator",
+                    return_value=(Path("/bin/true"), "test"),
+                )
+            )
+            stack.enter_context(mock.patch("urllib.request.urlopen", opener))
+            if deadline_s is not None:
+                stack.enter_context(
+                    mock.patch.object(
+                        check_ibex, "FETCH_DEADLINE_S", deadline_s
+                    )
+                )
+            if monotonic is not None:
+                stack.enter_context(
+                    mock.patch.object(check_ibex.time, "monotonic", monotonic)
+                )
+            stack.enter_context(contextlib.redirect_stdout(stdout))
+            stack.enter_context(contextlib.redirect_stderr(stderr))
+            sys.argv = [
+                "check_ibex.py",
+                "deps",
+                "--lock",
+                str(self.lock_path),
+            ]
+            code = check_ibex.main()
+        return code, stderr.getvalue()
+
+    def _assert_part_cleaned(self) -> None:
+        self.assertFalse(
+            self.part.exists(), f"leftover partial file {self.part}"
+        )
+
+    def test_download_read_timeout_exits_2_and_cleans_part(self) -> None:
+        response = _FakeResponse(
+            read_error=socket.timeout("read timed out"),
+            probe=lambda: self.assertTrue(self.part.is_file()),
+        )
+        code, stderr = self._main_exit(lambda *_a, **_k: response)
+        self.assertEqual(code, 2)
+        self.assertIn("IBEX_TIMEOUT", stderr)
+        self._assert_part_cleaned()
+
+    def test_download_urlerror_timeout_reason_exits_2(self) -> None:
+        def opener(*_args, **_kwargs):
+            raise urllib.error.URLError(socket.timeout("urlopen timed out"))
+
+        code, stderr = self._main_exit(opener)
+        self.assertEqual(code, 2)
+        self.assertIn("IBEX_TIMEOUT", stderr)
+        self._assert_part_cleaned()
+
+    def test_download_budget_exhaustion_exits_2_and_cleans_part(self) -> None:
+        response = _FakeResponse(
+            chunks=(b"x" * 8,),
+            probe=lambda: self.assertTrue(self.part.is_file()),
+        )
+        monotonic = mock.Mock(side_effect=[0.0, 1.0, 20.0])
+        code, stderr = self._main_exit(
+            lambda *_a, **_k: response,
+            deadline_s=10.0,
+            monotonic=monotonic,
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("IBEX_TIMEOUT", stderr)
+        self._assert_part_cleaned()
+
+    def test_download_non_timeout_failure_exits_3(self) -> None:
+        def opener(*_args, **_kwargs):
+            raise urllib.error.URLError(
+                ConnectionResetError("connection reset")
+            )
+
+        code, stderr = self._main_exit(opener)
+        self.assertEqual(code, 3)
+        self.assertIn("IBEX_BLOCKED", stderr)
+        self._assert_part_cleaned()
+
+    def test_download_size_mismatch_exits_1_and_cleans_part(self) -> None:
+        response = _FakeResponse(
+            chunks=(b"x" * 8,),
+            probe=lambda: self.assertTrue(self.part.is_file()),
+        )
+        code, stderr = self._main_exit(lambda *_a, **_k: response)
+        self.assertEqual(code, 1)
+        self.assertIn("IBEX_FAIL", stderr)
+        self._assert_part_cleaned()
+
+    def test_download_hash_mismatch_exits_1_and_cleans_part(self) -> None:
+        response = _FakeResponse(
+            chunks=(b"x" * 16,),
+            probe=lambda: self.assertTrue(self.part.is_file()),
+        )
+        code, stderr = self._main_exit(lambda *_a, **_k: response)
+        self.assertEqual(code, 1)
+        self.assertIn("IBEX_FAIL", stderr)
+        self._assert_part_cleaned()
 
 
 if __name__ == "__main__":
