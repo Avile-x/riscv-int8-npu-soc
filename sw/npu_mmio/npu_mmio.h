@@ -66,7 +66,12 @@ static inline void npu_fence(void) {
     __asm__ volatile ("fence iorw, iorw" ::: "memory");
 }
 
-static inline int npu_submit(uint32_t id, const int8_t a[16], const int8_t b[16]) {
+/* Reserved audit entries: check_mmio.py verifies the §10.6 fence sequences
+ * on every reachable control-flow path of the final ELF. Keep these three
+ * bodies out-of-line and uncloned so the audited symbols are exactly the
+ * code the firmware executes. */
+__attribute__((noinline, used, noclone))
+static int npu_submit(uint32_t id, const int8_t a[16], const int8_t b[16]) {
     if (a == NULL || b == NULL) {
         return NPU_EINVAL;
     }
@@ -95,7 +100,8 @@ static inline int npu_submit(uint32_t id, const int8_t a[16], const int8_t b[16]
     return NPU_OK;
 }
 
-static inline int npu_read_result(npu_result_word_t *out) {
+__attribute__((noinline, used, noclone))
+static int npu_read_result(npu_result_word_t *out) {
     if (out == NULL) {
         return NPU_EINVAL;
     }
@@ -123,12 +129,66 @@ static inline int npu_read_result(npu_result_word_t *out) {
     return NPU_OK;
 }
 
-static inline int npu_ack_result(void) {
+__attribute__((noinline, used, noclone))
+static int npu_ack_result(void) {
     uint32_t status = NPU_REG(NPU_STATUS);
     if (!(status & NPU_STATUS_RESULT_VALID)) {
         return NPU_ENORESULT;
     }
+#ifdef MMIO_DISASM_JUMP_VARIANT
+    /* Negative control (never executed by the system runs): the jump skips
+     * the mandatory pre-ACK fence. check_mmio.py must reject this ELF. */
+    __asm__ volatile ("j 1f\n\tfence iorw, iorw\n1:" ::: "memory");
+#elif defined(MMIO_DISASM_SIGNED_BRANCH_VARIANT)
+    /* Negative control: t0 = 0x80000000 is negative in RV32, so hardware
+     * takes the branch and skips the fence. The audit must use signed-32
+     * comparison; an unsigned Python integer would prune this path. */
+    __asm__ volatile ("lui t0, 0x80000\n\t"
+                      "bltz t0, 1f\n\t"
+                      "fence iorw, iorw\n\t"
+                      "1:" ::: "t0", "memory");
+#elif defined(MMIO_DISASM_ADD_WRAP_VARIANT)
+    /* Negative control: 0x80000000 + 0x80000000 wraps to 0 in RV32, so
+     * hardware takes the branch and skips the fence. The audit must wrap
+     * every constant write-back to 32 bits. */
+    __asm__ volatile ("lui t0, 0x80000\n\t"
+                      "lui t1, 0x80000\n\t"
+                      "add t0, t0, t1\n\t"
+                      "beqz t0, 1f\n\t"
+                      "fence iorw, iorw\n\t"
+                      "1:" ::: "t0", "t1", "memory");
+#elif defined(MMIO_DISASM_TAINT_VARIANT)
+    /* Negative control: the NPU base is copied into fresh registers through
+     * identity bitwise operations while both mandatory fences stay in place.
+     * The audit must keep the MMIO tag so the byte stores stay visible and
+     * are rejected as subword MMIO accesses. */
+    __asm__ volatile ("lui t0, 0x40\n\t"
+                      "xori t1, t0, 0\n\t"
+                      "sb zero, 0(t1)\n\t"
+                      "or t1, t0, zero\n\t"
+                      "sb zero, 0(t1)\n\t"
+                      "fence iorw, iorw\n\t" ::: "t0", "t1", "memory");
+#elif defined(MMIO_DISASM_STORE_PTR_VARIANT)
+    /* Negative control: the NPU base is spilled to the stack and reloaded,
+     * which would drop the MMIO tag without a memory model. The audit must
+     * reject the pointer store itself, before the source is lost. */
+    __asm__ volatile ("lui t0, 0x40\n\t"
+                      "sw t0, 0(sp)\n\t"
+                      "lw t0, 0(sp)\n\t"
+                      "sb zero, 0(t0)\n\t"
+                      "fence iorw, iorw\n\t" ::: "t0", "memory");
+#elif defined(MMIO_DISASM_CONST_WINDOW_VARIANT)
+    /* Negative control: a constant address computed arithmetically into the
+     * NPU window (0x41000 - 2048 - 2048 = 0x40000). The audit must resolve
+     * the effective address and reject the byte store as MMIO. */
+    __asm__ volatile ("lui t0, 0x41\n\t"
+                      "addi t0, t0, -2048\n\t"
+                      "addi t0, t0, -2048\n\t"
+                      "sb zero, 0(t0)\n\t"
+                      "fence iorw, iorw\n\t" ::: "t0", "memory");
+#else
     npu_fence();
+#endif
     NPU_REG(NPU_RESULT_ACK) = 1u;
     npu_fence();
     return NPU_OK;

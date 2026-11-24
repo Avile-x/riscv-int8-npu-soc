@@ -74,9 +74,10 @@ SECTIONS
     } > ram
 
     .stack (NOLOAD): {
-        . = ALIGN(4);
+        . = ALIGN(16);
+        _stack_bottom = .;
         . = . + _min_stack;
-        . = ALIGN(4);
+        . = ALIGN(16);
         stack = .;
         _stack = .;
     } > stack

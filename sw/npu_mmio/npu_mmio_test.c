@@ -32,10 +32,26 @@
 #define RESET_TRIGGER 0x52u   /* 'R': TB injects a system reset on this char */
 
 #ifndef MMIO_TIMEOUT_VARIANT
-#define EXPECTED_CHECKS 947u
+/* Measured on the real-Ibex run (MMIO_CHECK_COUNT actual=986):
+ * 947 baseline + 6 roundtrip checks + 9 handler checks for the three
+ * expected ecalls (3 each) + 24 trap-stack canary checks. */
+#define EXPECTED_CHECKS 986u
 #else
 #define EXPECTED_CHECKS 150u
 #endif
+
+#define TRAP_FRAME_BYTES 128u
+#define TRAP_C_STACK_MIN 1024u
+#define TRAP_CANARY_LO 0xC0DEF00Du
+#define TRAP_CANARY_HI 0xDEADBEEFu
+
+extern uint8_t _stack_bottom[];
+extern uint8_t _stack_start[];
+extern uint8_t trap_stack_guard_bottom[];
+extern uint8_t trap_stack_bottom[];
+extern uint8_t trap_stack_top[];
+extern uint8_t trap_stack_guard_top[];
+extern uint8_t trap_stack_guard_top_end[];
 
 __attribute__((noreturn)) void platform_finish(int status);
 
@@ -135,6 +151,67 @@ static void check_i32(int32_t actual, int32_t expected, uint32_t id)
     checks_run++;
 }
 
+/* --- trap stack layout and canaries -------------------------------------- */
+
+static void trap_stack_init(void)
+{
+    volatile uint32_t *lo =
+        (volatile uint32_t *)(uintptr_t)trap_stack_guard_bottom;
+    volatile uint32_t *hi =
+        (volatile uint32_t *)(uintptr_t)trap_stack_guard_top;
+    uintptr_t top = (uintptr_t)trap_stack_top;
+    uintptr_t bottom = (uintptr_t)trap_stack_bottom;
+
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        lo[i] = TRAP_CANARY_LO;
+        hi[i] = TRAP_CANARY_HI;
+    }
+    if (((top | bottom | (uintptr_t)_stack_start |
+          (uintptr_t)_stack_bottom) & 0xFu) != 0u) {
+        fail(208u);
+    }
+    if (top - bottom < TRAP_FRAME_BYTES + TRAP_C_STACK_MIN) {
+        fail(209u);
+    }
+    if (((uintptr_t)trap_stack_guard_top != top) ||
+        (((uintptr_t)trap_stack_guard_bottom + 16u) != bottom) ||
+        (((uintptr_t)trap_stack_guard_top_end - top) < 16u)) {
+        fail(210u);
+    }
+}
+
+static int trap_canaries_ok(void)
+{
+    const volatile uint32_t *lo =
+        (const volatile uint32_t *)(uintptr_t)trap_stack_guard_bottom;
+    const volatile uint32_t *hi =
+        (const volatile uint32_t *)(uintptr_t)trap_stack_guard_top;
+
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        if ((lo[i] != TRAP_CANARY_LO) || (hi[i] != TRAP_CANARY_HI)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+#ifndef MMIO_TIMEOUT_VARIANT
+#ifndef MMIO_UNEXPECTED_TRAP_VARIANT
+static void trap_stack_check(uint32_t base)
+{
+    const volatile uint32_t *lo =
+        (const volatile uint32_t *)(uintptr_t)trap_stack_guard_bottom;
+    const volatile uint32_t *hi =
+        (const volatile uint32_t *)(uintptr_t)trap_stack_guard_top;
+
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        check_u32(lo[i], TRAP_CANARY_LO, base + i);
+        check_u32(hi[i], TRAP_CANARY_HI, base + 4u + i);
+    }
+}
+#endif
+#endif
+
 /* Independent integer 4x4x4 reference (C[i][j] = sum_k A[i][k]*B[k][j]). */
 static void ref_matmul(const int8_t a[16], const int8_t b[16], int32_t out[16])
 {
@@ -178,26 +255,77 @@ static void check_trap_fired(uint32_t id)
     checks_run++;
 }
 
+/* Nested traps are unsupported; trap_in_handler turns re-entry into a
+ * deterministic failure instead of silently corrupting the trap frame. */
+static volatile uint32_t trap_in_handler;
+
 /* Called from trap_entry (start.S). Returns the new mepc. */
 uint32_t trap_c_handler(uint32_t mcause, uint32_t mtval, uint32_t mepc)
 {
+    const volatile uint32_t *frame;
+    uintptr_t sp_now;
+    uint32_t saved_sp;
+
+    if (trap_in_handler != 0u) {
+        fail(204u);
+    }
+    trap_in_handler = 1u;
+
+    __asm__ volatile ("mv %0, sp" : "=r"(sp_now));
+    frame = (const volatile uint32_t *)(uintptr_t)(
+        (uintptr_t)trap_stack_top - TRAP_FRAME_BYTES);
+    saved_sp = frame[31];
+    if (((sp_now & 0xFu) != 0u) ||
+        (sp_now < (uintptr_t)trap_stack_bottom) ||
+        (sp_now > ((uintptr_t)trap_stack_top - TRAP_FRAME_BYTES))) {
+        fail(205u);
+    }
+    if (((saved_sp & 0xFu) != 0u) ||
+        (saved_sp < (uintptr_t)_stack_bottom) ||
+        (saved_sp >= (uintptr_t)_stack_start)) {
+        fail(206u);
+    }
+    if (trap_canaries_ok() == 0) {
+        fail(207u);
+    }
+
     if (trap_expect_active == 0u) {
         fail(200u);
     }
     if (mcause != trap_expect_mcause) {
         fail(201u);
     }
-    if (trap_expect_wildcard != 0u) {
+    if (trap_expect_wildcard == 1u) {
         if (mtval < NPU_BASE || mtval > (NPU_BASE + 0x3FFu)) {
             fail(202u);
         }
+    } else if (trap_expect_wildcard == 2u) {
+        /* Any mtval (ecall): RISC-V leaves mtval implementation-defined. */
     } else if (mtval != trap_expect_mtval) {
         fail(203u);
     }
     trap_expect_active = 0u;
     checks_run += 3u;
+    trap_in_handler = 0u;
     return mepc + ilen_at(mepc);
 }
+
+extern uint32_t trap_reg_roundtrip(void);
+
+#ifndef MMIO_TIMEOUT_VARIANT
+#ifndef MMIO_UNEXPECTED_TRAP_VARIANT
+static void trap_register_roundtrip_check(uint32_t base)
+{
+    for (uint32_t round = 0u; round < 3u; ++round) {
+        uint32_t mismatch;
+        expect_trap(11u, 0u, 2u);   /* ecall from M-mode; mtval unspecified */
+        mismatch = trap_reg_roundtrip();
+        check_u32(mismatch, 0u, base + 2u * round);
+        check_u32(trap_expect_active, 0u, base + 2u * round + 1u);
+    }
+}
+#endif
+#endif
 
 /* --- test helpers -------------------------------------------------------- */
 
@@ -295,7 +423,7 @@ static const int8_t mat_b5[16] = {10, -10, 10, -10, 1, 2, 3, 4, 5, 6, 7, 8, -1, 
 
 /* --- normal-image main flow ---------------------------------------------- */
 
-#ifndef MMIO_TIMEOUT_VARIANT
+#if !defined(MMIO_TIMEOUT_VARIANT) && !defined(MMIO_UNEXPECTED_TRAP_VARIANT)
 
 static void run_phase0(void)
 {
@@ -303,6 +431,7 @@ static void run_phase0(void)
 
     check_u32(NPU_REG(NPU_ID), NPU_ID_VALUE, 1u);
     check_u32(NPU_REG(NPU_STATUS), 0u, 2u);
+    trap_register_roundtrip_check(9100u);
 
     /* Task A: full protocol + post-COMMIT staging rewrite. */
     ref_matmul(mat_a1, mat_b1, ref);
@@ -408,6 +537,7 @@ static void run_phase1_after_reset(void)
     /* Fresh complete task after the compute-phase reset. */
     ref_matmul(mat_a4, mat_b4, ref);
     verify_task(0x55555555u, mat_a4, mat_b4, ref, 492u, 0u, 0u);
+    trap_stack_check(9020u);
 
     /* Arm R2: hold beat 0 of a new task, then trigger the reset. */
     {
@@ -479,8 +609,10 @@ static void run_phase2_after_reset(void)
 
 int main(void)
 {
+    trap_stack_init();
     if (reset_phase == 0u) {
         run_phase0();
+        trap_stack_check(9000u);
         reset_phase = 1u;
         submit_r1_and_trigger(0x44444444u, mat_a4, mat_b4);
         /* not reached: the TB reset restarts the CPU */
@@ -491,10 +623,14 @@ int main(void)
         fail(91u);
     } else if (reset_phase == 2u) {
         run_phase2_after_reset();
+        trap_stack_check(9040u);
         /* falls through to the final count check and pass marker */
     }
 
     if (checks_run != EXPECTED_CHECKS) {
+        puts_raw("MMIO_CHECK_COUNT actual=");
+        put_u32(checks_run);
+        putc_raw((uint32_t)'\n');
         fail(93u);
     }
     puts_raw("MMIO_TEST_PASS checks=");
@@ -503,10 +639,13 @@ int main(void)
     platform_finish(0);
 }
 
-#else /* MMIO_TIMEOUT_VARIANT: deterministic timeout + full-system recovery */
+#elif defined(MMIO_TIMEOUT_VARIANT)
+
+/* MMIO_TIMEOUT_VARIANT: deterministic timeout + full-system recovery */
 
 int main(void)
 {
+    trap_stack_init();
     if (reset_phase == 0u) {
         int rc;
         int32_t ref[16];
@@ -540,6 +679,9 @@ int main(void)
     }
 
     if (checks_run != EXPECTED_CHECKS) {
+        puts_raw("MMIO_CHECK_COUNT actual=");
+        put_u32(checks_run);
+        putc_raw((uint32_t)'\n');
         fail(95u);
     }
     puts_raw("MMIO_TEST_PASS checks=");
@@ -548,4 +690,13 @@ int main(void)
     platform_finish(0);
 }
 
-#endif /* MMIO_TIMEOUT_VARIANT */
+#else /* MMIO_UNEXPECTED_TRAP_VARIANT: an unarmed trap must fail */
+
+int main(void)
+{
+    trap_stack_init();
+    __asm__ volatile ("ecall" ::: "memory");
+    fail(97u);   /* not reached: trap_c_handler fails with status 200 */
+}
+
+#endif /* MMIO_TIMEOUT_VARIANT / MMIO_UNEXPECTED_TRAP_VARIANT */
