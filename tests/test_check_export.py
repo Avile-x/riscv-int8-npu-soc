@@ -8,6 +8,7 @@ import io
 import json
 import platform
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -226,6 +227,35 @@ class PackageTests(unittest.TestCase):
             set(ce.ARTIFACT_ROLES),
         )
 
+    def test_boolean_manifest_integers_rejected(self) -> None:
+        mutations = (
+            ("batches.fill", lambda m: m["batches"].__setitem__("fill", True)),
+            ("quant.weight.zero_point",
+             lambda m: m["quant"]["weight"].__setitem__("zero_point", False)),
+        )
+        for label, mutate in mutations:
+            package = self.copy_package()
+            manifest = ce.load_strict_json(
+                (package / ce.MANIFEST_NAME).read_bytes(), ce.MANIFEST_NAME
+            )
+            mutate(manifest)
+            self.rewrite_manifest(package, manifest, fix_hash=True)
+            with self.assertRaises(ce.CheckFailure) as ctx:
+                ce.verify_package(package)
+            self.assertEqual(ctx.exception.code, "SCHEMA_REJECT", label)
+
+    def test_boolean_reference_integer_rejected(self) -> None:
+        package = self.copy_package()
+        reference = ce.load_strict_json(
+            (package / "dense_1_reference.json").read_bytes(),
+            "dense_1_reference.json",
+        )
+        reference["quant"]["bias"]["zero_point"] = False
+        self.rewrite_reference(package, reference)
+        with self.assertRaises(ce.CheckFailure) as ctx:
+            ce.verify_package(package)
+        self.assertEqual(ctx.exception.code, "SCHEMA_REJECT")
+
     def test_missing_and_extra_member_rejected(self) -> None:
         package = self.copy_package()
         (package / "dense_1_bias.bin").unlink()
@@ -308,6 +338,12 @@ class PackageTests(unittest.TestCase):
         package = self.copy_package()
         manifest = copy.deepcopy(self.data.manifest)
         manifest["batches"]["formal"] = "16"
+        self.rewrite_manifest(package, manifest)
+        self.assert_rejected(package, "SCHEMA_REJECT")
+
+        package = self.copy_package()
+        manifest = copy.deepcopy(self.data.manifest)
+        manifest["batches"]["formal"] = 17
         self.rewrite_manifest(package, manifest)
         self.assert_rejected(package, "BATCH_REJECT")
 
@@ -525,6 +561,174 @@ class RoundingGateTests(unittest.TestCase):
             with self.assertRaises(ce.CheckFailure) as ctx:
                 ce._rounding_saturation_gate()
         self.assertEqual(ctx.exception.code, "SATURATION_ORDER_REJECT")
+
+
+class CxxMarkerTests(unittest.TestCase):
+    def _run(self, unit_stdout: str, driver_stdout: str) -> str:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        package = root / "package"
+        package.mkdir()
+
+        def fake_run(argv, cwd, timeout_s, log_path):
+            name = Path(argv[0]).name
+            if name == "g++":
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            if "test_workload_spec" in name:
+                return subprocess.CompletedProcess(argv, 0, unit_stdout, "")
+            return subprocess.CompletedProcess(argv, 0, driver_stdout, "")
+
+        buffer = io.StringIO()
+        with mock.patch.object(ce, "run_and_log", side_effect=fake_run), \
+                contextlib.redirect_stdout(buffer):
+            ce._compile_and_run_cxx(package, root / "gate")
+        return buffer.getvalue()
+
+    def test_single_markers_accepted(self) -> None:
+        output = self._run(
+            "WORKLOAD_SPEC_TESTS_PASS tests=63 guard_sum=-47136\n",
+            "CXX_DRIVER_PASS cases=44 guard_sum=-36492\n",
+        )
+        self.assertIn("WORKLOAD_CXX_OK", output)
+
+    def test_duplicate_unit_marker_rejected(self) -> None:
+        line = "WORKLOAD_SPEC_TESTS_PASS tests=63 guard_sum=-47136\n"
+        with self.assertRaises(ce.CheckFailure) as ctx:
+            self._run(line + line,
+                      "CXX_DRIVER_PASS cases=44 guard_sum=-36492\n")
+        self.assertEqual(ctx.exception.code, "CXX_TEST_REJECT")
+
+    def test_duplicate_driver_marker_rejected(self) -> None:
+        line = "CXX_DRIVER_PASS cases=44 guard_sum=-36492\n"
+        with self.assertRaises(ce.CheckFailure) as ctx:
+            self._run("WORKLOAD_SPEC_TESTS_PASS tests=63 guard_sum=-47136\n",
+                      line + line)
+        self.assertEqual(ctx.exception.code, "CXX_DRIVER_REJECT")
+
+    def test_missing_and_malformed_markers_rejected(self) -> None:
+        driver = "CXX_DRIVER_PASS cases=44 guard_sum=-36492\n"
+        for text, code in (
+            ("", "CXX_TEST_REJECT"),
+            ("WORKLOAD_SPEC_TESTS_PASS tests=63\n", "CXX_TEST_REJECT"),
+            ("WORKLOAD_SPEC_TESTS_PASS tests=63 guard_sum=x\n",
+             "CXX_TEST_REJECT"),
+        ):
+            with self.assertRaises(ce.CheckFailure) as ctx:
+                self._run(text, driver)
+            self.assertEqual(ctx.exception.code, code)
+        unit = "WORKLOAD_SPEC_TESTS_PASS tests=63 guard_sum=-47136\n"
+        for text in ("", "CXX_DRIVER_PASS cases=44\n",
+                     "CXX_DRIVER_PASS cases=44 guard_sum=x\n",
+                     "CXX_DRIVER_PASS cases=44 guard_sum=-36491\n"):
+            with self.assertRaises(ce.CheckFailure) as ctx:
+                self._run(unit, text)
+            self.assertEqual(ctx.exception.code, "CXX_DRIVER_REJECT")
+        with self.assertRaises(ce.CheckFailure) as ctx:
+            self._run(
+                "WORKLOAD_SPEC_TESTS_PASS tests=63 guard_sum=-47135\n",
+                "CXX_DRIVER_PASS cases=44 guard_sum=-36492\n",
+            )
+        self.assertEqual(ctx.exception.code, "CXX_TEST_REJECT")
+
+
+class CxxTimeoutTests(unittest.TestCase):
+    def _temp_root(self) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return Path(tmp.name)
+
+    def test_timeouts_propagate_from_all_four_stages(self) -> None:
+        unit = "WORKLOAD_SPEC_TESTS_PASS tests=63 guard_sum=-47136\n"
+        driver = "CXX_DRIVER_PASS cases=44 guard_sum=-36492\n"
+        for index in (1, 2, 3, 4):
+            root = self._temp_root()
+            package = root / "package"
+            package.mkdir()
+            calls = {"n": 0}
+
+            def fake_run(argv, cwd, timeout_s, log_path):
+                calls["n"] += 1
+                if calls["n"] == index:
+                    raise subprocess.TimeoutExpired(argv, timeout_s)
+                if calls["n"] == 2:
+                    return subprocess.CompletedProcess(argv, 0, unit, "")
+                if calls["n"] == 4:
+                    return subprocess.CompletedProcess(argv, 0, driver, "")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            buffer = io.StringIO()
+            with mock.patch.object(
+                ce, "run_and_log", side_effect=fake_run
+            ), contextlib.redirect_stdout(buffer):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    ce._compile_and_run_cxx(package, root / "gate")
+            self.assertNotIn("WORKLOAD_CXX_OK", buffer.getvalue())
+
+    def test_main_timeout_returns_two_without_marker(self) -> None:
+        root = self._temp_root()
+        package = root / "package"
+        package.mkdir()
+
+        def fake_run(argv, cwd, timeout_s, log_path):
+            raise subprocess.TimeoutExpired(argv, timeout_s)
+
+        def fake_gate(args):
+            ce._compile_and_run_cxx(package, root / "gate")
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(ce, "run_and_log", side_effect=fake_run), \
+                mock.patch.object(ce, "_run_gate", side_effect=fake_gate), \
+                contextlib.redirect_stdout(stdout), \
+                contextlib.redirect_stderr(stderr):
+            code = ce.main(["--cache-root", str(root / "cache")])
+        self.assertEqual(code, 2)
+        self.assertNotIn("EXPORT_PASS", stdout.getvalue())
+        self.assertIn("CHECK_FAIL code=TIMEOUT", stderr.getvalue())
+
+
+class GitProbeTests(unittest.TestCase):
+    def test_missing_dependency_startup_exits_three(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, "-S", str(ROOT / "scripts" / "check_export.py"),
+             "--help"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(proc.returncode, 3)
+        self.assertIn("missing dependency: numpy", proc.stderr)
+        self.assertNotIn("EXPORT_PASS", proc.stdout)
+        self.assertNotIn("CHECK_ENV_OK", proc.stdout)
+
+    def _run_with_git_error(self, error: BaseException) -> tuple:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(ce.subprocess, "run", side_effect=error), \
+                contextlib.redirect_stdout(stdout), \
+                contextlib.redirect_stderr(stderr):
+            code = ce.main([
+                "--cache-root", str(ce.DEFAULT_CACHE_ROOT),
+                "--build-root", str(Path(tmp.name)),
+            ])
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    @unittest.skipUnless(CACHE_AVAILABLE, "verified offline cache is missing")
+    def test_git_timeout_returns_two(self) -> None:
+        code, stdout, stderr = self._run_with_git_error(
+            subprocess.TimeoutExpired(["git"], 10.0)
+        )
+        self.assertEqual(code, 2)
+        self.assertNotIn("EXPORT_PASS", stdout)
+        self.assertIn("CHECK_FAIL code=TIMEOUT", stderr)
+
+    @unittest.skipUnless(CACHE_AVAILABLE, "verified offline cache is missing")
+    def test_git_tool_missing_returns_three(self) -> None:
+        code, stdout, stderr = self._run_with_git_error(
+            FileNotFoundError("git")
+        )
+        self.assertEqual(code, 3)
+        self.assertNotIn("EXPORT_PASS", stdout)
+        self.assertIn("CHECK_FAIL code=ENVIRONMENT_REJECT", stderr)
 
 
 @unittest.skipUnless(

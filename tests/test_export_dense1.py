@@ -14,6 +14,7 @@ import json
 import math
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -861,7 +862,7 @@ class PackageTests(unittest.TestCase):
 
     def test_missing_model_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
-            with self.assertRaises(ExportError):
+            with self.assertRaises(export_dense1.ExportEnvironmentError):
                 build_package(Path(temp) / "absent.tflite", LICENSE_PATH,
                               Path(temp) / "out", GENERATOR_COMMIT)
 
@@ -897,7 +898,7 @@ class PackageTests(unittest.TestCase):
                     (self.out_a / name).read_bytes(),
                 )
 
-    def test_main_missing_cache_returns_one(self) -> None:
+    def test_main_missing_cache_returns_three(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
             code = main([
@@ -905,8 +906,47 @@ class PackageTests(unittest.TestCase):
                 "--output-dir", str(temp / "export"),
                 "--generator-commit", GENERATOR_COMMIT,
             ])
+            self.assertEqual(code, 3)
+            self.assertFalse((temp / "export").exists())
+
+    def test_main_wrong_model_size_returns_one(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            cache = temp / "cache"
+            model_target = (
+                cache / "sha256" / export_dense1.EXPECTED_MODEL_SHA256
+                / export_dense1.MODEL_CACHE_NAME
+            )
+            license_target = (
+                cache / "sha256" / export_dense1.EXPECTED_LICENSE_SHA256
+                / export_dense1.LICENSE_CACHE_NAME
+            )
+            model_target.parent.mkdir(parents=True)
+            license_target.parent.mkdir(parents=True)
+            model_target.write_bytes(MODEL_PATH.read_bytes()[:-1])
+            shutil.copyfile(LICENSE_PATH, license_target)
+            code = main([
+                "--cache-root", str(cache),
+                "--output-dir", str(temp / "export"),
+                "--generator-commit", GENERATOR_COMMIT,
+            ])
             self.assertEqual(code, 1)
             self.assertFalse((temp / "export").exists())
+
+    def test_main_missing_dependency_returns_three(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            with mock.patch.object(
+                export_dense1.importlib.metadata, "version",
+                side_effect=export_dense1.importlib.metadata
+                .PackageNotFoundError("numpy"),
+            ):
+                code = main([
+                    "--cache-root", str(temp / "cache"),
+                    "--output-dir", str(temp / "export"),
+                    "--generator-commit", GENERATOR_COMMIT,
+                ])
+            self.assertEqual(code, 3)
 
     def test_main_bad_generator_commit_returns_one(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -916,6 +956,49 @@ class PackageTests(unittest.TestCase):
                 "--generator-commit", "ABC",
             ])
             self.assertEqual(code, 1)
+
+
+class StartupAndGitErrorTests(unittest.TestCase):
+    def test_missing_dependency_startup_exits_three(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, "-S", str(ROOT / "scripts" / "export_dense1.py"),
+             "--help"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(proc.returncode, 3)
+        self.assertIn("missing dependency: numpy", proc.stderr)
+        self.assertNotIn("package output_dir", proc.stdout)
+        self.assertNotIn("EXPORT_PASS", proc.stdout)
+
+    def test_git_timeout_returns_two(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            with mock.patch.object(
+                export_dense1, "_check_environment", return_value={}
+            ), mock.patch.object(
+                export_dense1.subprocess, "run",
+                side_effect=subprocess.TimeoutExpired(["git"], 10.0),
+            ):
+                code = main([
+                    "--cache-root", str(Path(temp) / "cache"),
+                    "--output-dir", str(Path(temp) / "export"),
+                ])
+            self.assertEqual(code, 2)
+            self.assertFalse((Path(temp) / "export").exists())
+
+    def test_git_tool_missing_returns_three(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            with mock.patch.object(
+                export_dense1, "_check_environment", return_value={}
+            ), mock.patch.object(
+                export_dense1.subprocess, "run",
+                side_effect=FileNotFoundError("git"),
+            ):
+                code = main([
+                    "--cache-root", str(Path(temp) / "cache"),
+                    "--output-dir", str(Path(temp) / "export"),
+                ])
+            self.assertEqual(code, 3)
+            self.assertFalse((Path(temp) / "export").exists())
 
 
 if __name__ == "__main__":

@@ -28,11 +28,24 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Sequence
 
-import numpy as np
-from tflite.Model import Model
-from tflite.TensorType import TensorType
+THIRD_PARTY_IMPORTS = frozenset(
+    {"numpy", "tflite", "flatbuffers", "ai_edge_litert"})
+DEPENDENCY_ERROR = None
 
-import ai_edge_litert.interpreter as litert_interpreter
+try:
+    import numpy as np
+    from tflite.Model import Model
+    from tflite.TensorType import TensorType
+    import ai_edge_litert.interpreter as litert_interpreter
+except ModuleNotFoundError as exc:
+    top_level = (exc.name or "").split(".", 1)[0]
+    if top_level not in THIRD_PARTY_IMPORTS:
+        raise
+    DEPENDENCY_ERROR = exc
+    np = None
+    Model = None
+    TensorType = None
+    litert_interpreter = None
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CACHE_ROOT = ROOT / "build" / "model_cache"
@@ -151,6 +164,10 @@ class ExportError(RuntimeError):
     pass
 
 
+class ExportEnvironmentError(ExportError):
+    pass
+
+
 def _require(condition: bool, reason: str) -> None:
     if not condition:
         raise ExportError(reason)
@@ -242,20 +259,24 @@ def canonical_json_bytes(value: Any) -> bytes:
 
 def _check_environment() -> dict[str, str]:
     current = ".".join(str(part) for part in sys.version_info[:3])
-    _require(
-        current == PYTHON_VERSION,
-        f"python version mismatch: expected {PYTHON_VERSION}, got {current}",
-    )
+    if current != PYTHON_VERSION:
+        raise ExportEnvironmentError(
+            f"python version mismatch: expected {PYTHON_VERSION}, "
+            f"got {current}"
+        )
     versions = {"python": current}
     for package, expected in PACKAGE_VERSIONS.items():
         try:
             version = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError as exc:
-            raise ExportError(f"required package missing: {package}") from exc
-        _require(
-            version == expected,
-            f"{package} version mismatch: expected {expected}, got {version}",
-        )
+            raise ExportEnvironmentError(
+                f"required package missing: {package}"
+            ) from exc
+        if version != expected:
+            raise ExportEnvironmentError(
+                f"{package} version mismatch: expected {expected}, "
+                f"got {version}"
+            )
         versions[package] = version
     return versions
 
@@ -265,7 +286,9 @@ def _verify_file(path: Path, expected_sha: str, expected_bytes: int,
     try:
         data = path.read_bytes()
     except OSError as exc:
-        raise ExportError(f"{label} missing or unreadable: {path}: {exc}") from exc
+        raise ExportEnvironmentError(
+            f"{label} missing or unreadable: {path}: {exc}"
+        ) from exc
     _require(
         len(data) == expected_bytes,
         f"{label} size mismatch: expected {expected_bytes}, got {len(data)}",
@@ -974,8 +997,12 @@ def _git_head() -> str:
             check=True,
             timeout=10.0,
         )
+    except subprocess.TimeoutExpired:
+        raise
     except (OSError, subprocess.SubprocessError) as exc:
-        raise ExportError(f"cannot determine generator commit: {exc}") from exc
+        raise ExportEnvironmentError(
+            f"cannot determine generator commit: {exc}"
+        ) from exc
     commit = completed.stdout.strip()
     _require(bool(re.fullmatch(r"[0-9a-f]{40}", commit)),
              f"generator commit is not 40 lowercase hex: {commit!r}")
@@ -1328,6 +1355,13 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    if DEPENDENCY_ERROR is not None:
+        print(
+            "export_dense1: error exit=3 reason=missing dependency: "
+            f"{DEPENDENCY_ERROR.name}",
+            file=sys.stderr,
+        )
+        return 3
     try:
         args = _parse_args(argv)
     except SystemExit as exc:
@@ -1354,6 +1388,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         summary = build_package(
             model_path, license_path, args.output_dir, generator_commit
         )
+    except subprocess.TimeoutExpired as exc:
+        print(f"export_dense1: error exit=2 reason={exc}", file=sys.stderr)
+        return 2
+    except ExportEnvironmentError as exc:
+        print(f"export_dense1: error exit=3 reason={exc}", file=sys.stderr)
+        return 3
     except ExportError as exc:
         print(f"export_dense1: error reason={exc}", file=sys.stderr)
         return 1

@@ -24,14 +24,26 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-import numpy as np
-
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-import export_dense1
+THIRD_PARTY_IMPORTS = frozenset(
+    {"numpy", "tflite", "flatbuffers", "ai_edge_litert"})
+DEPENDENCY_ERROR = None
+
+try:
+    import numpy as np
+    import export_dense1
+except ModuleNotFoundError as exc:
+    top_level = (exc.name or "").split(".", 1)[0]
+    if top_level not in THIRD_PARTY_IMPORTS:
+        raise
+    DEPENDENCY_ERROR = exc
+    np = None
+    export_dense1 = None
+
 from runner_common import prepare_build_dir, run_and_log
 
 DEFAULT_CACHE_ROOT = ROOT / "build" / "model_cache"
@@ -143,6 +155,12 @@ HEX32 = re.compile(r"^[0-9a-f]{8}$")
 HEX64 = re.compile(r"^[0-9a-f]{16}$")
 HEX256 = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+UNIT_MARKER = "WORKLOAD_SPEC_TESTS_PASS"
+UNIT_MARKER_RE = re.compile(
+    r"WORKLOAD_SPEC_TESTS_PASS tests=(\d+) guard_sum=(-?\d+)")
+DRIVER_MARKER = "CXX_DRIVER_PASS"
+DRIVER_MARKER_RE = re.compile(
+    r"CXX_DRIVER_PASS cases=(\d+) guard_sum=(-?\d+)")
 
 
 class CheckFailure(RuntimeError):
@@ -345,6 +363,25 @@ def _require_int_range(value: Any, low: int, high: int, label: str) -> int:
     return value
 
 
+def _require_fixed_int(value: Any, expected: int, code: str,
+                       label: str) -> int:
+    _require(_is_int(value), "SCHEMA_REJECT", f"{label} is not an integer")
+    _require(value == expected, code, f"{label} != {expected}: {value!r}")
+    return value
+
+
+def _require_fixed_int_list(value: Any, expected: list[int], code: str,
+                            label: str) -> list[int]:
+    _require(_is_list(value) and len(value) == len(expected), code,
+             f"{label} shape != {expected}: {value!r}")
+    for index, (item, want) in enumerate(zip(value, expected)):
+        _require(_is_int(item), "SCHEMA_REJECT",
+                 f"{label}[{index}] is not an integer")
+        _require(item == want, code,
+                 f"{label}[{index}] != {want}: {item!r}")
+    return value
+
+
 def _expected_source_text() -> bytes:
     lines = [
         f"repo={SOURCE_REPO}",
@@ -478,6 +515,8 @@ def _git_head() -> str:
             check=True,
             timeout=10.0,
         )
+    except subprocess.TimeoutExpired:
+        raise
     except (OSError, subprocess.SubprocessError) as exc:
         raise EnvironmentFailure(
             "ENVIRONMENT_REJECT", f"cannot read git HEAD: {exc}"
@@ -555,10 +594,10 @@ def _check_manifest_shape(manifest: dict[str, Any]) -> None:
     _require(layer["name"] == "sequential/dense_1", "LAYER_REJECT", "name")
     _require(layer["op"] == "FULLY_CONNECTED", "LAYER_REJECT", "op")
     _require(layer["activation"] == "RELU", "LAYER_REJECT", "activation")
-    _require(layer["input_features"] == FEATURES, "LAYER_REJECT",
-             "input_features")
-    _require(layer["output_features"] == FEATURES, "LAYER_REJECT",
-             "output_features")
+    _require_fixed_int(layer["input_features"], FEATURES, "LAYER_REJECT",
+                       "layer.input_features")
+    _require_fixed_int(layer["output_features"], FEATURES, "LAYER_REJECT",
+                       "layer.output_features")
     ids = layer["tensor_ids"]
     _keys(ids, {"input", "weight", "bias", "output"}, "layer.tensor_ids")
     for name, expected in TENSOR_IDS.items():
@@ -573,7 +612,8 @@ def _check_manifest_shape(manifest: dict[str, Any]) -> None:
     _require(layout["weight"] == "tflite_out_in", "LAYOUT_REJECT", "weight")
     _require(layout["output"] == "row_major", "LAYOUT_REJECT", "output")
     for name in ("tile_m", "tile_n", "tile_k"):
-        _require(layout[name] == TILE, "LAYOUT_REJECT", name)
+        _require_fixed_int(layout[name], TILE, "LAYOUT_REJECT",
+                           f"layout.{name}")
     _require(layout["transposed_weight_rule"] == "B[k][n]=W[n][k]",
              "LAYOUT_REJECT", "transposed_weight_rule")
 
@@ -596,8 +636,8 @@ def _check_manifest_shape(manifest: dict[str, Any]) -> None:
                  f"{name}.scale_bits")
         _require_shortest_f32(bits, entry["scale"], f"quant.{name}")
         _require(entry["scale"] == text, "QUANT_REJECT", f"{name}.scale")
-        _require(entry["zero_point"] == zero_point, "QUANT_REJECT",
-                 f"{name}.zero_point")
+        _require_fixed_int(entry["zero_point"], zero_point, "QUANT_REJECT",
+                           f"{name}.zero_point")
     bias_entry = quant["bias"]
     _keys(bias_entry, {"dtype", "scale_bits", "scale", "zero_point"},
           "quant.bias")
@@ -607,7 +647,8 @@ def _check_manifest_shape(manifest: dict[str, Any]) -> None:
     _require_shortest_f32(BIAS_SCALE_BITS, bias_entry["scale"], "quant.bias")
     _require(bias_entry["scale"] == BIAS_SCALE_TEXT, "QUANT_REJECT",
              "bias.scale")
-    _require(bias_entry["zero_point"] == 0, "QUANT_REJECT", "bias.zero_point")
+    _require_fixed_int(bias_entry["zero_point"], 0, "QUANT_REJECT",
+                       "bias.zero_point")
 
     real = quant["real_multiplier"]
     _keys(real, {"bits", "decimal"}, "quant.real_multiplier")
@@ -648,10 +689,10 @@ def _check_manifest_shape(manifest: dict[str, Any]) -> None:
     counter = quant["float32_counterexample"]
     _keys(counter, {"quantized_multiplier", "quantized_shift", "rejected"},
           "quant.float32_counterexample")
-    _require(counter["quantized_multiplier"] == FLOAT32_MULTIPLIER,
-             "MULTIPLIER_REJECT", "float32 multiplier field")
-    _require(counter["quantized_shift"] == FLOAT32_SHIFT,
-             "MULTIPLIER_REJECT", "float32 shift field")
+    _require_fixed_int(counter["quantized_multiplier"], FLOAT32_MULTIPLIER,
+                       "MULTIPLIER_REJECT", "float32 multiplier field")
+    _require_fixed_int(counter["quantized_shift"], FLOAT32_SHIFT,
+                       "MULTIPLIER_REJECT", "float32 shift field")
     _require(counter["rejected"] is True, "MULTIPLIER_REJECT",
              "float32 rejected flag")
     _require(FLOAT32_MULTIPLIER != EXPECTED_MULTIPLIER,
@@ -667,7 +708,8 @@ def _check_manifest_shape(manifest: dict[str, Any]) -> None:
     ):
         entry = tensors[name]
         _keys(entry, {"shape", "dtype", "bytes", "sha256"}, f"tensors.{name}")
-        _require(entry["shape"] == shape, "TENSOR_REJECT", f"{name}.shape")
+        _require_fixed_int_list(entry["shape"], shape, "TENSOR_REJECT",
+                                f"{name}.shape")
         _require(entry["dtype"] == dtype, "TENSOR_REJECT", f"{name}.dtype")
         _require(_is_int(entry["bytes"]) and entry["bytes"] == size,
                  "TENSOR_REJECT", f"{name}.bytes")
@@ -681,8 +723,9 @@ def _check_manifest_shape(manifest: dict[str, Any]) -> None:
 
     batches = manifest["batches"]
     _keys(batches, {"formal", "smoke", "fill"}, "batches")
-    _require(batches == {"formal": 16, "smoke": 4, "fill": 1},
-             "BATCH_REJECT", "batches")
+    for name, expected in (("formal", 16), ("smoke", 4), ("fill", 1)):
+        _require_fixed_int(batches[name], expected, "BATCH_REJECT",
+                           f"batches.{name}")
 
     artifacts = manifest["artifacts"]
     _require(_is_list(artifacts), "ARTIFACT_REJECT", "artifacts is not a list")
@@ -762,10 +805,10 @@ def _check_reference_shape(reference: dict[str, Any]) -> None:
     _keys(layer, {"name", "input_features", "output_features"},
           "reference.layer")
     _require(layer["name"] == "sequential/dense_1", "LAYER_REJECT", "name")
-    _require(layer["input_features"] == FEATURES, "LAYER_REJECT",
-             "input_features")
-    _require(layer["output_features"] == FEATURES, "LAYER_REJECT",
-             "output_features")
+    _require_fixed_int(layer["input_features"], FEATURES, "LAYER_REJECT",
+                       "layer.input_features")
+    _require_fixed_int(layer["output_features"], FEATURES, "LAYER_REJECT",
+                       "layer.output_features")
 
     inp = reference["input"]
     _keys(inp, {"model_input", "x", "x_q", "activation"}, "reference.input")
@@ -778,8 +821,9 @@ def _check_reference_shape(reference: dict[str, Any]) -> None:
                           "model_input")
     _require(model_input["scale"] == INPUT_SCALE_TEXT, "QUANT_REJECT",
              "model_input.scale")
-    _require(model_input["zero_point"] == EXPECTED_MODEL_INPUT_ZERO_POINT,
-             "QUANT_REJECT", "model_input.zero_point")
+    _require_fixed_int(model_input["zero_point"],
+                       EXPECTED_MODEL_INPUT_ZERO_POINT, "QUANT_REJECT",
+                       "model_input.zero_point")
     _require(model_input["dtype"] == "int8", "QUANT_REJECT",
              "model_input.dtype")
     x = inp["x"]
@@ -797,8 +841,8 @@ def _check_reference_shape(reference: dict[str, Any]) -> None:
     _require(x_q == LOCKED_X_Q, "REFERENCE_REJECT", "x_q locked vector")
     activation = inp["activation"]
     _keys(activation, {"shape", "dtype", "rows"}, "reference.input.activation")
-    _require(activation["shape"] == [FEATURES, FEATURES], "REFERENCE_REJECT",
-             "activation.shape")
+    _require_fixed_int_list(activation["shape"], [FEATURES, FEATURES],
+                            "REFERENCE_REJECT", "activation.shape")
     _require(activation["dtype"] == "int8", "REFERENCE_REJECT",
              "activation.dtype")
     _check_rows(activation["rows"], -128, 127, "activation.rows")
@@ -822,8 +866,8 @@ def _check_reference_shape(reference: dict[str, Any]) -> None:
                  f"{name}.scale_bits")
         _require_shortest_f32(bits, entry["scale"], f"reference.quant.{name}")
         _require(entry["scale"] == text, "QUANT_REJECT", f"{name}.scale")
-        _require(entry["zero_point"] == zero_point, "QUANT_REJECT",
-                 f"{name}.zero_point")
+        _require_fixed_int(entry["zero_point"], zero_point, "QUANT_REJECT",
+                           f"{name}.zero_point")
         _require(entry["dtype"] == dtype, "QUANT_REJECT", f"{name}.dtype")
     real = quant["real_multiplier"]
     _keys(real, {"bits", "decimal", "quantized_multiplier",
@@ -834,10 +878,12 @@ def _check_reference_shape(reference: dict[str, Any]) -> None:
                           "reference.quant.real_multiplier")
     _require(real["decimal"] == REAL_MULTIPLIER_TEXT, "QUANT_REJECT",
              "real_multiplier.decimal")
-    _require(real["quantized_multiplier"] == EXPECTED_MULTIPLIER,
-             "MULTIPLIER_REJECT", "real_multiplier.quantized_multiplier")
-    _require(real["quantized_shift"] == EXPECTED_SHIFT,
-             "MULTIPLIER_REJECT", "real_multiplier.quantized_shift")
+    _require_fixed_int(real["quantized_multiplier"], EXPECTED_MULTIPLIER,
+                       "MULTIPLIER_REJECT",
+                       "real_multiplier.quantized_multiplier")
+    _require_fixed_int(real["quantized_shift"], EXPECTED_SHIFT,
+                       "MULTIPLIER_REJECT",
+                       "real_multiplier.quantized_shift")
 
     output = reference["output"]
     _keys(output, {"raw_accum", "corrected_accum", "biased_accum",
@@ -853,8 +899,8 @@ def _check_reference_shape(reference: dict[str, Any]) -> None:
     ):
         entry = output[name]
         _keys(entry, {"shape", "dtype", "rows"}, f"reference.output.{name}")
-        _require(entry["shape"] == [FEATURES, FEATURES], "REFERENCE_REJECT",
-                 f"{name}.shape")
+        _require_fixed_int_list(entry["shape"], [FEATURES, FEATURES],
+                                "REFERENCE_REJECT", f"{name}.shape")
         _require(entry["dtype"] == dtype, "REFERENCE_REJECT",
                  f"{name}.dtype")
         _check_rows(entry["rows"], low, high, f"{name}.rows")
@@ -1590,6 +1636,18 @@ def verify_construction(model_path: Path, license_path: Path,
     )
 
 
+def _single_cxx_marker(stdout: str, marker: str,
+                       pattern: re.Pattern[str], code: str) -> re.Match[str]:
+    candidates = [line.strip() for line in stdout.splitlines()
+                  if marker in line]
+    _require(len(candidates) == 1, code,
+             f"{marker} line count {len(candidates)} != 1")
+    match = pattern.fullmatch(candidates[0])
+    _require(match is not None, code,
+             f"malformed {marker} line: {candidates[0]!r}")
+    return match
+
+
 def _compile_and_run_cxx(package_dir: Path, gate_dir: Path) -> None:
     cxx_dir = gate_dir / "cxx"
     cxx_dir.mkdir(parents=True, exist_ok=True)
@@ -1608,23 +1666,18 @@ def _compile_and_run_cxx(package_dir: Path, gate_dir: Path) -> None:
         completed = run_and_log(unit_argv, ROOT, 120.0, unit_log)
     except FileNotFoundError as exc:
         raise EnvironmentFailure("CXX_TOOL_MISSING", "g++ not found") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise CheckFailure("CXX_BUILD_TIMEOUT", str(exc)) from exc
     _require(completed.returncode == 0, "CXX_BUILD_REJECT",
              f"unit test build exit {completed.returncode}; see {unit_log}")
     unit_run_log = log_dir / "cxx_unit_run.log"
-    try:
-        completed = run_and_log([str(unit_binary)], ROOT, 60.0, unit_run_log)
-    except subprocess.TimeoutExpired as exc:
-        raise CheckFailure("CXX_RUN_TIMEOUT", str(exc)) from exc
+    completed = run_and_log([str(unit_binary)], ROOT, 60.0, unit_run_log)
     _require(completed.returncode == 0, "CXX_TEST_REJECT",
              f"unit tests exit {completed.returncode}; see {unit_run_log}")
-    match = re.search(r"WORKLOAD_SPEC_TESTS_PASS tests=(\d+) "
-                      r"guard_sum=(-?\d+)", completed.stdout)
-    _require(match is not None, "CXX_TEST_REJECT",
-             "missing WORKLOAD_SPEC_TESTS_PASS")
+    match = _single_cxx_marker(completed.stdout, UNIT_MARKER,
+                               UNIT_MARKER_RE, "CXX_TEST_REJECT")
     _require(int(match.group(1)) == 63, "CXX_TEST_REJECT",
              f"unit test count {match.group(1)} != 63")
+    _require(int(match.group(2)) == -47136, "CXX_TEST_REJECT",
+             f"unit guard_sum {match.group(2)} != -47136")
 
     driver_source = cxx_dir / "workload_driver.cc"
     driver_source.write_text(CXX_DRIVER_SOURCE, encoding="utf-8")
@@ -1637,29 +1690,23 @@ def _compile_and_run_cxx(package_dir: Path, gate_dir: Path) -> None:
         "-o", str(driver_binary),
     ]
     driver_build_log = log_dir / "cxx_driver_build.log"
-    try:
-        completed = run_and_log(driver_argv, ROOT, 120.0, driver_build_log)
-    except subprocess.TimeoutExpired as exc:
-        raise CheckFailure("CXX_BUILD_TIMEOUT", str(exc)) from exc
+    completed = run_and_log(driver_argv, ROOT, 120.0, driver_build_log)
     _require(completed.returncode == 0, "CXX_BUILD_REJECT",
              f"driver build exit {completed.returncode}; "
              f"see {driver_build_log}")
     driver_run_log = log_dir / "cxx_driver_run.log"
-    try:
-        completed = run_and_log(
-            [str(driver_binary), str(package_dir)], ROOT, 60.0,
-            driver_run_log,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise CheckFailure("CXX_RUN_TIMEOUT", str(exc)) from exc
+    completed = run_and_log(
+        [str(driver_binary), str(package_dir)], ROOT, 60.0,
+        driver_run_log,
+    )
     _require(completed.returncode == 0, "CXX_DRIVER_REJECT",
              f"driver exit {completed.returncode}; see {driver_run_log}")
-    match = re.search(r"CXX_DRIVER_PASS cases=(\d+) guard_sum=(-?\d+)",
-                      completed.stdout)
-    _require(match is not None, "CXX_DRIVER_REJECT",
-             "missing CXX_DRIVER_PASS")
-    _require(int(match.group(1)) >= 30, "CXX_DRIVER_REJECT",
-             f"driver case count {match.group(1)}")
+    match = _single_cxx_marker(completed.stdout, DRIVER_MARKER,
+                               DRIVER_MARKER_RE, "CXX_DRIVER_REJECT")
+    _require(int(match.group(1)) == 44, "CXX_DRIVER_REJECT",
+             f"driver case count {match.group(1)} != 44")
+    _require(int(match.group(2)) == -36492, "CXX_DRIVER_REJECT",
+             f"driver guard_sum {match.group(2)} != -36492")
     print(
         f"WORKLOAD_CXX_OK cases={match.group(1)} guard_sum={match.group(2)}"
     )
@@ -2214,6 +2261,13 @@ def _no_network() -> _NoNetwork:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    if DEPENDENCY_ERROR is not None:
+        print(
+            "CHECK_FAIL code=ENVIRONMENT_REJECT detail=missing dependency: "
+            f"{DEPENDENCY_ERROR.name}",
+            file=sys.stderr,
+        )
+        return 3
     try:
         args = _parse_args(argv)
     except SystemExit as exc:
