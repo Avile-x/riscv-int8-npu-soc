@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -112,6 +113,97 @@ class ContractTests(unittest.TestCase):
             build_sys.assert_not_called()
             run_var.assert_not_called()
             self.assertFalse((build_dir / "data").exists())
+
+
+class PathGuardTests(unittest.TestCase):
+    def _assert_rejected_and_preserved(self, build_dir: Path,
+                                       package_dir: Path) -> None:
+        for path in {build_dir, package_dir}:
+            shutil.rmtree(path, ignore_errors=True)
+            self.addCleanup(shutil.rmtree, path, ignore_errors=True)
+        build_dir.mkdir(parents=True, exist_ok=True)
+        package_dir.mkdir(parents=True, exist_ok=True)
+        sentinel = package_dir / "sentinel.bin"
+        sentinel.write_bytes(b"input package must survive")
+        with self.assertRaises(cl.LayerFailure):
+            cl.check_all(build_dir, package_dir)
+        self.assertTrue(package_dir.is_dir())
+        self.assertEqual(sentinel.read_bytes(), b"input package must survive")
+
+    def test_equal_build_and_package_rejected(self) -> None:
+        path = cl.BUILD_ROOT / "layer_guard_equal"
+        self._assert_rejected_and_preserved(path, path)
+
+    def test_package_inside_build_root_rejected(self) -> None:
+        build_dir = cl.BUILD_ROOT / "layer_guard_nested"
+        self._assert_rejected_and_preserved(build_dir, build_dir / "package")
+
+    def test_build_root_inside_package_rejected(self) -> None:
+        package_dir = cl.BUILD_ROOT / "layer_guard_outer"
+        self._assert_rejected_and_preserved(package_dir / "build", package_dir)
+
+
+class TransactionMonitorTests(unittest.TestCase):
+    def test_software_only_marker_and_zero_access(self) -> None:
+        self.assertEqual(
+            cl._expect_software_only(
+                ["LAYER_SOFTWARE_ONLY_PASS checks=12 jobs=96 valid=336"]),
+            12,
+        )
+        cl._check_software_only_txn(["UART 0a"])
+        with self.assertRaises(cl.LayerFailure):
+            cl._check_software_only_txn(
+                ["ACCESS 00040004 0 00000000", "UART 0a"])
+
+    def test_beat_fail_marker(self) -> None:
+        line = ("LAYER_TEST_FAIL status=120 reason=bad_id "
+                "valid=0 completed=0 job=0 index=5 "
+                "seen_id=1 seen_index=5 seen_last=0 seen_value=9856")
+        cl._expect_beat_fail([line], 120, "bad_id", (1, 5, 0, 9856))
+        with self.assertRaises(cl.LayerFailure):
+            cl._expect_beat_fail([line], 120, "bad_id", (0, 5, 0, 9856))
+        with self.assertRaises(cl.LayerFailure):
+            cl._expect_beat_fail(
+                [line.replace("valid=0", "valid=1")],
+                120, "bad_id", (1, 5, 0, 9856))
+
+    @unittest.skipUnless(PACKAGE_AVAILABLE, "accepted export package is missing")
+    def test_exact_stream_accepted_and_mutated_ack_rejected(self) -> None:
+        commands, beats = cl._expected_stream(PACKAGE)
+        lines: list[str] = []
+        for command in commands:
+            words = " ".join(f"{word:08x}"
+                             for word in command[1] + command[2])
+            lines.append(f"CMD {command[0]:08x} {words}")
+        for beat in beats:
+            value = beat[3] & 0xFFFFFFFF
+            line = (f"{{kind}} {beat[0]:08x} {beat[1]} {beat[2]} "
+                    f"{value:08x}")
+            lines.append(line.format(kind="RSP"))
+            lines.append(line.format(kind="ACK"))
+        cl._check_normal_txn(lines, PACKAGE)
+        mutated = list(lines)
+        ack_index = next(i for i, line in enumerate(mutated)
+                         if line.startswith("ACK "))
+        mutated[ack_index] = "ACK 00000001 0 0 00000000"
+        with self.assertRaises(cl.LayerFailure):
+            cl._check_normal_txn(mutated, PACKAGE)
+
+
+class DependencyStartupTests(unittest.TestCase):
+    def test_python_s_missing_dependency_exits_three(self) -> None:
+        for script, args in (
+            ("gen_layer_data.py", ("--help",)),
+            ("check_layer.py", ("--phase", "unit")),
+        ):
+            cp = subprocess.run(
+                [sys.executable, "-S", str(SCRIPTS / script), *args],
+                cwd=ROOT, capture_output=True, text=True, timeout=60,
+                check=False,
+            )
+            self.assertEqual(cp.returncode, 3, (script, cp.stdout, cp.stderr))
+            self.assertIn("missing dependency", cp.stderr, script)
+            self.assertNotIn("PASS", cp.stdout, script)
 
 
 if __name__ == "__main__":

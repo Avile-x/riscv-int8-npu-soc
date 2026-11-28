@@ -69,6 +69,14 @@ static void put_u32(uint32_t value) {
     }
 }
 
+__attribute__((unused)) static void put_i32(int32_t value) {
+    if (value < 0) {
+        putc_raw((uint32_t)'-');
+        value = (int32_t)(-value);
+    }
+    put_u32((uint32_t)value);
+}
+
 __attribute__((noreturn)) static void fail_reason(uint32_t status,
                                                   const char *reason) {
     puts_raw("LAYER_TEST_FAIL status=");
@@ -218,6 +226,124 @@ static void run_batch(uint32_t batch, const int8_t *activation,
     check_reference(batch);
 }
 
+#if defined(LAYER_SOFTWARE_ONLY_VARIANT)
+static void check_software_reference(uint32_t batch) {
+    const uint32_t rows = ((batch + 3u) / 4u) * 4u;
+    for (uint32_t p = 0; p < batch; ++p) {
+        for (uint32_t n = 0; n < 16u; ++n) {
+            const uint32_t index = p * 16u + n;
+            check(raw_sw[index] == kLayerRawRef[index], 10u, "software_raw");
+            check(final_sw[index] == kLayerFinalRef[index], 12u,
+                  "software_final");
+        }
+    }
+    for (uint32_t p = batch; p < rows; ++p) {
+        for (uint32_t n = 0; n < 16u; ++n) {
+            const int32_t expected =
+                (int32_t)((int64_t)kLayerInputZeroPoint *
+                          (int64_t)padding_sum[n]);
+            check(raw_sw[p * 16u + n] == expected, 14u, "padding_raw_sw");
+        }
+    }
+}
+
+static void run_software_batch(uint32_t batch, const int8_t *activation,
+                               size_t activation_count) {
+    zero_outputs();
+    LayerInput in = make_input(batch, activation, activation_count,
+                               kLayerWeightsB, kLayerBias);
+    LayerOutput sw = {0};
+    sw.raw = raw_sw;
+    sw.raw_capacity = LAYER_TEST_VALUES;
+    sw.final = final_sw;
+    sw.final_capacity = LAYER_TEST_VALUES;
+    check(layer_run_software(&in, &sw) == LAYER_OK, 20u, "software_run");
+    check(sw.error == LAYER_OK, 21u, "software_error");
+    check(sw.valid_count == (size_t)batch * 16u, 22u, "software_valid");
+    check(sw.completed_jobs == ((batch + 3u) / 4u) * 16u, 23u, "software_jobs");
+    check_software_reference(batch);
+}
+
+static void run_software_only(void) {
+    run_software_batch(16u, kLayerInputP16, 256u);
+    run_software_batch(4u, kLayerInputP16, 64u);
+    run_software_batch(1u, kLayerInputP16, 16u);
+    puts_raw("LAYER_SOFTWARE_ONLY_PASS checks=");
+    put_u32(checks_run);
+    puts_raw(" jobs=");
+    put_u32(LAYER_TOTAL_JOBS);
+    puts_raw(" valid=");
+    put_u32(LAYER_TOTAL_VALID);
+    putc_raw((uint32_t)'\n');
+    platform_finish(0);
+}
+#endif
+
+#if defined(LAYER_BEAT_FAULT_VARIANT)
+#ifndef LAYER_FAULT_MODE
+#error "LAYER_BEAT_FAULT_VARIANT needs LAYER_FAULT_MODE"
+#endif
+#if LAYER_FAULT_MODE == 1
+#define LAYER_BEAT_STATUS 120u
+#define LAYER_BEAT_REASON "bad_id"
+#elif LAYER_FAULT_MODE == 2
+#define LAYER_BEAT_STATUS 121u
+#define LAYER_BEAT_REASON "bad_index"
+#elif LAYER_FAULT_MODE == 3
+#define LAYER_BEAT_STATUS 122u
+#define LAYER_BEAT_REASON "bad_last"
+#else
+#error "unsupported LAYER_FAULT_MODE"
+#endif
+
+extern volatile uint32_t layer_fault_seen[4];
+
+__attribute__((noreturn)) static void beat_fail(uint32_t status,
+                                                 const char *reason,
+                                                 const LayerOutput *out) {
+    puts_raw("LAYER_TEST_FAIL status=");
+    put_u32(status);
+    puts_raw(" reason=");
+    puts_raw(reason);
+    puts_raw(" valid=");
+    put_u32((uint32_t)out->valid_count);
+    puts_raw(" completed=");
+    put_u32(out->completed_jobs);
+    puts_raw(" job=");
+    put_u32(out->failed_job_id);
+    puts_raw(" index=");
+    put_u32(out->failed_index);
+    puts_raw(" seen_id=");
+    put_u32(layer_fault_seen[0]);
+    puts_raw(" seen_index=");
+    put_u32(layer_fault_seen[1]);
+    puts_raw(" seen_last=");
+    put_u32(layer_fault_seen[2]);
+    puts_raw(" seen_value=");
+    put_i32((int32_t)layer_fault_seen[3]);
+    putc_raw((uint32_t)'\n');
+    platform_finish(0);
+}
+
+static void run_beat_fault(void) {
+    zero_outputs();
+    LayerInput in = make_input(16u, kLayerInputP16, 256u,
+                               kLayerWeightsB, kLayerBias);
+    LayerOutput out = {0};
+    out.raw = raw_hw;
+    out.raw_capacity = LAYER_TEST_VALUES;
+    out.final = final_hw;
+    out.final_capacity = LAYER_TEST_VALUES;
+    const int rc = layer_run_npu(&in, &out, 10000u);
+    if (rc != LAYER_ECONSISTENCY || out.error != LAYER_ECONSISTENCY ||
+        out.valid_count != 0u || out.completed_jobs != 0u ||
+        out.failed_job_id != 0u || out.failed_index != 5u) {
+        fail_reason(123u, "beat_fault_not_detected");
+    }
+    beat_fail(LAYER_BEAT_STATUS, LAYER_BEAT_REASON, &out);
+}
+#endif
+
 static void run_normal(uint32_t recovery) {
     run_batch(16u, kLayerInputP16, 256u);
     run_batch(4u, kLayerInputP16, 64u);
@@ -240,7 +366,11 @@ static int8_t bad_weights[256];
 static void run_transpose_negative(void) {
     for (uint32_t k = 0; k < 16u; ++k) {
         for (uint32_t n = 0; n < 16u; ++n) {
+#ifdef LAYER_NEGATIVE_UNDO
+            bad_weights[k * 16u + n] = kLayerWeightsB[k * 16u + n];
+#else
             bad_weights[k * 16u + n] = kLayerWeightsB[n * 16u + k];
+#endif
         }
     }
     zero_outputs();
@@ -258,13 +388,17 @@ static void run_transpose_negative(void) {
             fail_reason(110u, "transpose");
         }
     }
-    fail_reason(110u, "transpose");
+    fail_reason(190u, "transpose_not_detected");
 }
 #elif defined(LAYER_DUPLICATE_BIAS_VARIANT)
 static int32_t bad_bias[16];
 static void run_duplicate_bias_negative(void) {
     for (uint32_t n = 0; n < 16u; ++n) {
-        bad_bias[n] = kLayerBias[n] * 2;
+#ifdef LAYER_NEGATIVE_UNDO
+        bad_bias[n] = kLayerBias[n];
+#else
+        bad_bias[n] = kLayerBias[n] * 4;
+#endif
     }
     zero_outputs();
     LayerInput in = make_input(16u, kLayerInputP16, 256u,
@@ -281,7 +415,7 @@ static void run_duplicate_bias_negative(void) {
             fail_reason(111u, "duplicate_bias");
         }
     }
-    fail_reason(111u, "duplicate_bias");
+    fail_reason(191u, "duplicate_bias_not_detected");
 }
 #elif defined(LAYER_MULTIPLIER_VARIANT)
 static void run_multiplier_negative(void) {
@@ -310,15 +444,26 @@ int main(void) {
     run_duplicate_bias_negative();
 #elif defined(LAYER_MULTIPLIER_VARIANT)
     run_multiplier_negative();
+#elif defined(LAYER_BEAT_FAULT_VARIANT)
+    run_beat_fault();
+#elif defined(LAYER_SOFTWARE_ONLY_VARIANT)
+    run_software_only();
 #elif defined(LAYER_TIMEOUT_VARIANT)
     if (reset_phase == 0u) {
-        int8_t a[16] = {0};
-        int8_t b[16] = {0};
-        const int rc_submit = npu_submit(0x4C415945u, a, b);
-        check(rc_submit == NPU_OK, 50u, "timeout_submit");
-        const int rc_wait = npu_wait_result(1000u);
-        check(rc_wait == NPU_ETIMEOUT, 51u, "timeout_expected");
-        puts_raw("LAYER_TIMEOUT_DETECTED rc=-6\n");
+        zero_outputs();
+        LayerInput in = make_input(16u, kLayerInputP16, 256u,
+                                   kLayerWeightsB, kLayerBias);
+        LayerOutput out = {0};
+        out.raw = raw_hw;
+        out.raw_capacity = LAYER_TEST_VALUES;
+        out.final = final_hw;
+        out.final_capacity = LAYER_TEST_VALUES;
+        const int rc = layer_run_npu(&in, &out, 1000u);
+        check(rc == LAYER_ETIMEOUT, 50u, "timeout_expected");
+        check(out.error == LAYER_ETIMEOUT, 51u, "timeout_error");
+        check(out.valid_count == 0u, 52u, "timeout_valid");
+        check(out.completed_jobs == 0u, 53u, "timeout_jobs");
+        puts_raw("LAYER_TIMEOUT_DETECTED rc=-4 valid=0 completed=0\n");
         reset_phase = 1u;
         trigger_reset();
         for (;;) {

@@ -8,6 +8,11 @@
  * SPDX-License-Identifier: MIT
  */
 
+#if defined(LAYER_FAULT_NPU_READ)
+#include "layer_fault_npu.h"
+volatile uint32_t layer_fault_seen[4];
+#endif
+
 #include "layer.h"
 
 #include <limits.h>

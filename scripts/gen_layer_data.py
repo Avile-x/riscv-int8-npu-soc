@@ -20,14 +20,25 @@ import tempfile
 from pathlib import Path
 from typing import Any, Sequence
 
-import numpy as np
-
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-import check_export as ce
+THIRD_PARTY_IMPORTS = frozenset(
+    {"numpy", "tflite", "flatbuffers", "ai_edge_litert"})
+DEPENDENCY_ERROR = None
+
+try:
+    import numpy as np
+    import check_export as ce
+except ModuleNotFoundError as exc:
+    top_level = (exc.name or "").split(".", 1)[0]
+    if top_level not in THIRD_PARTY_IMPORTS:
+        raise
+    DEPENDENCY_ERROR = exc
+    np = None
+    ce = None
 
 BASELINE_ID = "v2-t03-payload-baseline/1"
 BASELINE_PAYLOADS: dict[str, tuple[int, str]] = {
@@ -292,6 +303,8 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    if DEPENDENCY_ERROR is not None:
+        return _fail(f"missing dependency: {DEPENDENCY_ERROR.name}", 3)
     try:
         args = _parse_args(argv)
     except SystemExit as exc:

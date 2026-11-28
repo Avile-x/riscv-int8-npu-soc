@@ -36,8 +36,9 @@ module tb_ibex_npu_system (
     parameter bit          ICacheECC                = 1'b0;
     parameter bit          BranchPredictor          = 1'b0;
 
-    localparam int NumDevices = 4;
-    localparam int NpuIndex   = 3;
+    localparam int NumDevices  = 4;
+    localparam int SimCtrlIndex = 1;
+    localparam int NpuIndex    = 3;
 
     ibex_npu_system #(
         .SecureIbex      (SecureIbex),
@@ -63,6 +64,84 @@ module tb_ibex_npu_system (
     logic [NumDevices-1:0] prev_device_req;
     logic                  commit_seen;
     logic [7:0]            since_commit;
+
+    // Optional test-side transaction monitor. It observes the real NPU bus
+    // requests, command handshakes, result handshakes and ACK writes after
+    // the fact; it never drives the device. check_layer.py enables it with
+    // +npu_txn_trace and reads npu_txn.log from the run directory.
+    integer txn_fd;
+    logic   prev_inj_rst;
+
+    initial begin
+        txn_fd      = 0;
+        prev_inj_rst = 1'b0;
+        if ($test$plusargs("npu_txn_trace")) begin
+            txn_fd = $fopen("npu_txn.log", "w");
+            if (txn_fd == 0) begin
+                $fatal(1, "SYS_ASSERT_FAIL reason=txn_log_open");
+            end
+        end
+    end
+
+    always_ff @(posedge IO_CLK) begin
+        if (txn_fd != 0) begin
+            if (u_sys.rst_sys_n_eff && u_sys.device_req[NpuIndex]) begin
+                $fwrite(txn_fd, "ACCESS %08x %0d %08x\n",
+                        u_sys.device_addr[NpuIndex],
+                        u_sys.device_we[NpuIndex],
+                        u_sys.device_wdata[NpuIndex]);
+                $fflush(txn_fd);
+            end
+            if (u_sys.rst_sys_n_eff &&
+                u_sys.device_req[SimCtrlIndex] &&
+                u_sys.device_we[SimCtrlIndex] &&
+                (u_sys.device_addr[SimCtrlIndex] == 32'h00020000)) begin
+                $fwrite(txn_fd, "UART %02x\n",
+                        u_sys.device_wdata[SimCtrlIndex][7:0]);
+                $fflush(txn_fd);
+            end
+            if (u_sys.rst_sys_n_eff && u_sys.npu_cmd_valid &&
+                u_sys.npu_cmd_ready) begin
+                $fwrite(txn_fd,
+                    "CMD %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
+                    u_sys.u_npu_mmio.task_id_snap,
+                    u_sys.u_npu_mmio.a_snap[0],
+                    u_sys.u_npu_mmio.a_snap[1],
+                    u_sys.u_npu_mmio.a_snap[2],
+                    u_sys.u_npu_mmio.a_snap[3],
+                    u_sys.u_npu_mmio.b_snap[0],
+                    u_sys.u_npu_mmio.b_snap[1],
+                    u_sys.u_npu_mmio.b_snap[2],
+                    u_sys.u_npu_mmio.b_snap[3]);
+                $fflush(txn_fd);
+            end
+            if (u_sys.rst_sys_n_eff && u_sys.npu_result_valid &&
+                u_sys.npu_result_ready) begin
+                $fwrite(txn_fd, "RSP %08x %0d %0d %08x\n",
+                        u_sys.npu_result.task_id,
+                        u_sys.npu_result.index,
+                        u_sys.npu_result.last,
+                        u_sys.npu_result.value);
+                $fflush(txn_fd);
+            end
+            if (u_sys.rst_sys_n_eff && u_sys.device_req[NpuIndex] &&
+                u_sys.device_we[NpuIndex] &&
+                (u_sys.device_addr[NpuIndex] == 32'h0004003C) &&
+                (u_sys.device_wdata[NpuIndex] == 32'd1)) begin
+                $fwrite(txn_fd, "ACK %08x %0d %0d %08x\n",
+                        u_sys.u_npu_mmio.result_q_vec[68:37],
+                        u_sys.u_npu_mmio.result_q_vec[36:33],
+                        u_sys.u_npu_mmio.result_q_vec[32],
+                        u_sys.u_npu_mmio.result_q_vec[31:0]);
+                $fflush(txn_fd);
+            end
+            if (u_sys.inj_rst && !prev_inj_rst) begin
+                $fwrite(txn_fd, "RESET\n");
+                $fflush(txn_fd);
+            end
+            prev_inj_rst <= u_sys.inj_rst;
+        end
+    end
 
     always_ff @(posedge IO_CLK) begin
         for (int i = 0; i < NumDevices; i++) begin
@@ -117,6 +196,109 @@ module tb_ibex_npu_system (
                 end
                 commit_seen <= 1'b0;
             end
+        end
+    end
+`endif
+
+`ifndef SYNTHESIS
+    // Optional V2-T05-B timing trace. This monitor is passive: it samples
+    // the accepted array handshakes and a free-running clk_sys cycle count
+    // at posedge IO_CLK. cycle is the value before the edge increment, so
+    // end_cycle - start_cycle is the number of elapsed cycles.
+    integer timing_fd;
+    logic [63:0] timing_cycle;
+    logic prev_timing_rsp_valid;
+    logic prev_timing_rst;
+    logic prev_timing_trap;
+    logic prev_timing_inhibit;
+    logic timing_inhibit_seen;
+    logic [31:0] timing_cmd_seq;
+    logic [31:0] timing_done_seq;
+
+    initial begin
+        timing_fd              = 0;
+        timing_cycle           = 64'd0;
+        prev_timing_rsp_valid  = 1'b0;
+        prev_timing_rst        = 1'b0;
+        prev_timing_trap       = 1'b0;
+        prev_timing_inhibit    = 1'b0;
+        timing_inhibit_seen    = 1'b0;
+        timing_cmd_seq         = 32'd0;
+        timing_done_seq        = 32'd0;
+        if ($test$plusargs("npu_timing_trace")) begin
+            timing_fd = $fopen("npu_timing.log", "w");
+            if (timing_fd == 0) begin
+                $fatal(1, "SYS_ASSERT_FAIL reason=timing_log_open");
+            end
+            $fwrite(timing_fd, "HEADER schema=v2-timing-trace/1\n");
+            $fflush(timing_fd);
+        end
+    end
+
+    always_ff @(posedge IO_CLK) begin
+        if (!u_sys.rst_sys_n_eff) begin
+            timing_cycle          <= 64'd0;
+            prev_timing_rsp_valid <= 1'b0;
+            prev_timing_rst       <= 1'b0;
+            prev_timing_trap      <= 1'b0;
+            prev_timing_inhibit   <= 1'b0;
+            timing_inhibit_seen   <= 1'b0;
+            timing_cmd_seq        <= 32'd0;
+            timing_done_seq       <= 32'd0;
+        end else begin
+            timing_cycle <= timing_cycle + 64'd1;
+            if (timing_fd != 0) begin
+                if (u_sys.device_req[SimCtrlIndex] &&
+                    u_sys.device_we[SimCtrlIndex] &&
+                    (u_sys.device_addr[SimCtrlIndex] == 32'h00020000)) begin
+                    $fwrite(timing_fd, "UART cycle=%0d value=%02x\n",
+                            timing_cycle,
+                            u_sys.device_wdata[SimCtrlIndex][7:0]);
+                    $fflush(timing_fd);
+                end
+                if (u_sys.array_req_valid && u_sys.array_req_ready) begin
+                    timing_cmd_seq <= timing_cmd_seq + 32'd1;
+                    $fwrite(timing_fd,
+                        "CMD seq=%0d task_id=%08x cycle=%0d inhibit=%0d\n",
+                        timing_cmd_seq, u_sys.npu_cmd.task_id,
+                        timing_cycle,
+                        u_sys.u_top.u_ibex_top.u_ibex_core.cs_registers_i.mcountinhibit_q[0]);
+                    $fflush(timing_fd);
+                end
+                if (u_sys.array_rsp_valid && !prev_timing_rsp_valid) begin
+                    timing_done_seq <= timing_done_seq + 32'd1;
+                    $fwrite(timing_fd,
+                        "ARRAY_DONE seq=%0d task_id=%08x cycle=%0d inhibit=%0d\n",
+                        timing_done_seq, u_sys.task_id_q, timing_cycle,
+                        u_sys.u_top.u_ibex_top.u_ibex_core.cs_registers_i.mcountinhibit_q[0]);
+                    $fflush(timing_fd);
+                end
+                if (u_sys.inj_rst && !prev_timing_rst) begin
+                    $fwrite(timing_fd, "RESET cycle=%0d\n", timing_cycle);
+                    $fflush(timing_fd);
+                end
+                if (u_sys.u_top.rvfi_trap && !prev_timing_trap) begin
+                    $fwrite(timing_fd, "TRAP cycle=%0d\n", timing_cycle);
+                    $fflush(timing_fd);
+                end
+                if (!timing_inhibit_seen) begin
+                    timing_inhibit_seen <= 1'b1;
+                    $fwrite(timing_fd, "MCOUNTINHIBIT cycle=%0d value=%0d\n",
+                            timing_cycle,
+                            u_sys.u_top.u_ibex_top.u_ibex_core.cs_registers_i.mcountinhibit_q[0]);
+                    $fflush(timing_fd);
+                end else if (u_sys.u_top.u_ibex_top.u_ibex_core.cs_registers_i.mcountinhibit_q[0]
+                             != prev_timing_inhibit) begin
+                    $fwrite(timing_fd, "MCOUNTINHIBIT cycle=%0d value=%0d\n",
+                            timing_cycle,
+                            u_sys.u_top.u_ibex_top.u_ibex_core.cs_registers_i.mcountinhibit_q[0]);
+                    $fflush(timing_fd);
+                end
+            end
+            prev_timing_rsp_valid <= u_sys.array_rsp_valid;
+            prev_timing_rst       <= u_sys.inj_rst;
+            prev_timing_trap      <= u_sys.u_top.rvfi_trap;
+            prev_timing_inhibit   <= u_sys.u_top.u_ibex_top.u_ibex_core.cs_registers_i.mcountinhibit_q[0];
         end
     end
 `endif
