@@ -88,6 +88,54 @@ def _sha(data: bytes) -> str:
 
 
 class FetchModelTests(unittest.TestCase):
+    def test_redirects_share_total_deadline(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            budgets = []
+            def curl(*args, **kwargs):
+                budgets.append(kwargs["timeouts"].total_s)
+                return 302 if len(budgets) < 3 else 200
+            with mock.patch.object(fetch_model.time, "monotonic",
+                                   side_effect=[0, 0, 10, 10, 30, 30, 40]), \
+                    mock.patch.object(fetch_model, "_run_curl", side_effect=curl), \
+                    mock.patch.object(fetch_model, "_parse_location",
+                                      side_effect=["/hop1", "/hop2"]):
+                fetch_model._download(MODEL_ARTIFACT.url, path / "part",
+                    path / "headers", curl="curl", timeouts=TIMEOUTS,
+                    log_path=path / "log", ssl_no_revoke=False)
+            self.assertEqual(budgets, [120, 110, 90])
+
+    def test_deadline_rejects_redirect_and_late_success(self) -> None:
+        for status in (302, 200):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp)
+                with mock.patch.object(fetch_model.time, "monotonic",
+                                       side_effect=[0, 0, 120]), \
+                        mock.patch.object(fetch_model, "_run_curl",
+                                          return_value=status) as curl:
+                    with self.assertRaises(FetchError) as caught:
+                        fetch_model._download(MODEL_ARTIFACT.url, path / "part",
+                            path / "headers", curl="curl", timeouts=TIMEOUTS,
+                            log_path=path / "log", ssl_no_revoke=False)
+                    self.assertEqual(caught.exception.exit_code, 2)
+                    self.assertEqual(curl.call_count, 1)
+
+    def test_shared_deadline_failure_cleans_partial_files(self) -> None:
+        artifact = Artifact("deadline.bin", MODEL_ARTIFACT.url, _sha(b"data"), 4)
+        def curl(url, destination, headers, **kwargs):
+            destination.write_bytes(b"partial")
+            headers.write_text("Location: /next\n", encoding="utf-8")
+            return 302
+        with mock.patch.object(fetch_model.time, "monotonic",
+                               side_effect=[0, 0, 120]), mock.patch.object(
+                fetch_model, "_run_curl", side_effect=curl):
+            with self.assertRaises(FetchError) as caught:
+                fetch_artifact(artifact, cache_root=self.cache_root,
+                               allow_fetch=True, curl="curl")
+        self.assertEqual(caught.exception.exit_code, 2)
+        self.assertFalse(list(self.cache_root.rglob("*.part")))
+        self.assertFalse(list(self.cache_root.rglob("deadline.bin")))
+
     def setUp(self) -> None:
         self._temp = tempfile.TemporaryDirectory()
         self.addCleanup(self._temp.cleanup)

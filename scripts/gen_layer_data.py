@@ -102,13 +102,11 @@ def _hex_bytes(text: str) -> bytes:
     return bytes.fromhex(text)
 
 
-def _verify_baseline(package_dir: Path) -> str | None:
+def _verify_baseline(payloads: dict[str, bytes]) -> str | None:
     for name, (size, sha) in BASELINE_PAYLOADS.items():
-        path = package_dir / name
-        try:
-            data = path.read_bytes()
-        except OSError as exc:
-            return f"baseline payload unreadable: {name}: {exc}"
+        if name not in payloads:
+            return f"baseline payload missing: {name}"
+        data = payloads[name]
         if len(data) != size:
             return f"baseline size mismatch: {name}: {len(data)} != {size}"
         actual = _sha256(data)
@@ -215,7 +213,7 @@ def _run_host_validate(host_spec_dir: Path, compiler: str) -> int:
     return 0
 
 
-def _build_outputs(package_dir: Path, manifest: dict[str, Any],
+def _build_outputs(manifest: dict[str, Any],
                    reference: dict[str, Any],
                    payloads: dict[str, bytes]) -> tuple[str, dict[str, Any]]:
     weights_w = np.frombuffer(payloads["dense_1_weights.bin"],
@@ -275,7 +273,7 @@ def _build_outputs(package_dir: Path, manifest: dict[str, Any],
     ]
     payload_meta = []
     for name in sorted(BASELINE_PAYLOADS):
-        data = (package_dir / name).read_bytes()
+        data = payloads[name]
         payload_meta.append({
             "name": name,
             "bytes": len(data),
@@ -322,7 +320,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OSError as exc:
         return _fail(str(exc), 3)
 
-    baseline_error = _verify_baseline(package_dir)
+    baseline_error = _verify_baseline(data.payloads)
     if baseline_error is not None:
         return _fail(baseline_error, 1)
 
@@ -357,7 +355,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if rc != 0:
             return rc
         header, provenance = _build_outputs(
-            package_dir, manifest, reference, data.payloads)
+            manifest, reference, data.payloads)
     try:
         output_dir.mkdir(parents=True, exist_ok=True)
         (output_dir / DATA_HEADER).write_text(

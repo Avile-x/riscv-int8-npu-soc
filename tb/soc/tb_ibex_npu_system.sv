@@ -5,7 +5,8 @@
 //   - the first result beat is accepted no earlier than 26 cycles after a
 //     legal COMMIT request (v2-mmio-spec.md §9.1)
 // Reset/fault injection itself lives in ibex_npu_system (`ifndef SYNTHESIS`,
-// plusarg- and marker-driven); this wrapper only observes.
+// plusarg- and marker-driven). The wrapper observes normal runs; its explicit
+// +npu_assert_negative mode alone forces a PE protocol fault.
 //
 // SPDX-License-Identifier: MIT
 
@@ -61,6 +62,17 @@ module tb_ibex_npu_system (
     );
 
 `ifndef SYNTHESIS
+    // Explicit negative: exercise the production PE assertion in this system
+    // executable. The normal path never drives either signal.
+    logic assert_negative;
+    initial assert_negative = $test$plusargs("npu_assert_negative");
+    always @(negedge IO_CLK) begin
+        if (assert_negative && u_sys.rst_sys_n_eff) begin
+            force u_sys.u_array.g_row[0].g_col[0].u_pe.weight_we = 1'b1;
+            force u_sys.u_array.g_row[0].g_col[0].u_pe.pipe_en = 1'b1;
+        end
+    end
+
     logic [NumDevices-1:0] prev_device_req;
     logic                  commit_seen;
     logic [7:0]            since_commit;
@@ -208,23 +220,38 @@ module tb_ibex_npu_system (
     integer timing_fd;
     logic [63:0] timing_cycle;
     logic prev_timing_rsp_valid;
-    logic prev_timing_rst;
+    logic prev_timing_rst_n_eff;
+    logic timing_uart_seen;
     logic prev_timing_trap;
     logic prev_timing_inhibit;
     logic timing_inhibit_seen;
     logic [31:0] timing_cmd_seq;
     logic [31:0] timing_done_seq;
+    logic [31:0] timing_reset_epoch;
+    logic [31:0] timing_insn_lo;
+    logic [31:0] timing_insn_hi;
+    logic        timing_insn_enable;
 
     initial begin
         timing_fd              = 0;
         timing_cycle           = 64'd0;
         prev_timing_rsp_valid  = 1'b0;
-        prev_timing_rst        = 1'b0;
+        prev_timing_rst_n_eff  = 1'b0;
+        timing_uart_seen       = 1'b0;
         prev_timing_trap       = 1'b0;
         prev_timing_inhibit    = 1'b0;
         timing_inhibit_seen    = 1'b0;
         timing_cmd_seq         = 32'd0;
         timing_done_seq        = 32'd0;
+        timing_reset_epoch     = 32'd0;
+        timing_insn_lo         = 32'd0;
+        timing_insn_hi         = 32'd0;
+        timing_insn_enable     = 1'b0;
+        if ($value$plusargs("npu_timing_insn_lo=%h", timing_insn_lo)) begin
+            if ($value$plusargs("npu_timing_insn_hi=%h", timing_insn_hi)) begin
+                timing_insn_enable = 1'b1;
+            end
+        end
         if ($test$plusargs("npu_timing_trace")) begin
             timing_fd = $fopen("npu_timing.log", "w");
             if (timing_fd == 0) begin
@@ -236,10 +263,25 @@ module tb_ibex_npu_system (
     end
 
     always_ff @(posedge IO_CLK) begin
+        // Observe every effective system reset once firmware output has
+        // started, not just the fault-injected pulse. Boot resets before the
+        // first UART byte carry no measurement evidence and are ignored; the
+        // epoch is test-side state and is never cleared by the DUT reset.
+        if (timing_uart_seen && prev_timing_rst_n_eff &&
+            !u_sys.rst_sys_n_eff) begin
+            timing_reset_epoch <= timing_reset_epoch + 32'd1;
+            timing_uart_seen   <= 1'b0;
+            if (timing_fd != 0) begin
+                $fwrite(timing_fd, "RESET epoch=%0d cycle=%0d\n",
+                        timing_reset_epoch + 32'd1, timing_cycle);
+                $fflush(timing_fd);
+            end
+        end
+        prev_timing_rst_n_eff <= u_sys.rst_sys_n_eff;
+
         if (!u_sys.rst_sys_n_eff) begin
             timing_cycle          <= 64'd0;
             prev_timing_rsp_valid <= 1'b0;
-            prev_timing_rst       <= 1'b0;
             prev_timing_trap      <= 1'b0;
             prev_timing_inhibit   <= 1'b0;
             timing_inhibit_seen   <= 1'b0;
@@ -251,6 +293,7 @@ module tb_ibex_npu_system (
                 if (u_sys.device_req[SimCtrlIndex] &&
                     u_sys.device_we[SimCtrlIndex] &&
                     (u_sys.device_addr[SimCtrlIndex] == 32'h00020000)) begin
+                    timing_uart_seen <= 1'b1;
                     $fwrite(timing_fd, "UART cycle=%0d value=%02x\n",
                             timing_cycle,
                             u_sys.device_wdata[SimCtrlIndex][7:0]);
@@ -273,10 +316,6 @@ module tb_ibex_npu_system (
                         u_sys.u_top.u_ibex_top.u_ibex_core.cs_registers_i.mcountinhibit_q[0]);
                     $fflush(timing_fd);
                 end
-                if (u_sys.inj_rst && !prev_timing_rst) begin
-                    $fwrite(timing_fd, "RESET cycle=%0d\n", timing_cycle);
-                    $fflush(timing_fd);
-                end
                 if (u_sys.u_top.rvfi_trap && !prev_timing_trap) begin
                     $fwrite(timing_fd, "TRAP cycle=%0d\n", timing_cycle);
                     $fflush(timing_fd);
@@ -294,13 +333,55 @@ module tb_ibex_npu_system (
                             u_sys.u_top.u_ibex_top.u_ibex_core.cs_registers_i.mcountinhibit_q[0]);
                     $fflush(timing_fd);
                 end
+                if (u_sys.u_top.rvfi_valid) begin
+                    if (u_sys.u_top.rvfi_insn[6:0] == 7'h73) begin
+                        $fwrite(timing_fd,
+                            "CSR pc=%08x insn=%08x rd=%08x cycle=%0d\n",
+                            u_sys.u_top.rvfi_pc_rdata, u_sys.u_top.rvfi_insn,
+                            u_sys.u_top.rvfi_rd_wdata, timing_cycle);
+                        $fflush(timing_fd);
+                    end
+                    if ((u_sys.u_top.rvfi_insn[6:0] == 7'h6f) ||
+                        (u_sys.u_top.rvfi_insn[6:0] == 7'h67) ||
+                        ((u_sys.u_top.rvfi_insn[1:0] == 2'b01) &&
+                         ((u_sys.u_top.rvfi_insn[15:13] == 3'b001) ||
+                          (u_sys.u_top.rvfi_insn[15:13] == 3'b100)))) begin
+                        $fwrite(timing_fd,
+                            "CALL pc=%08x insn=%08x rd=%08x target=%08x cycle=%0d\n",
+                            u_sys.u_top.rvfi_pc_rdata, u_sys.u_top.rvfi_insn,
+                            u_sys.u_top.rvfi_rd_wdata,
+                            u_sys.u_top.rvfi_pc_wdata, timing_cycle);
+                        $fflush(timing_fd);
+                    end
+                    if (((u_sys.u_top.rvfi_insn[6:0] == 7'h67) &&
+                         (u_sys.u_top.rvfi_rd_wdata == 32'd0)) ||
+                        ((u_sys.u_top.rvfi_insn[1:0] == 2'b10) &&
+                         (u_sys.u_top.rvfi_insn[15:13] == 3'b100) &&
+                         (u_sys.u_top.rvfi_insn[12] == 1'b0) &&
+                         (u_sys.u_top.rvfi_insn[6:2] == 5'b00000))) begin
+                        $fwrite(timing_fd,
+                            "RET pc=%08x insn=%08x target=%08x cycle=%0d\n",
+                            u_sys.u_top.rvfi_pc_rdata, u_sys.u_top.rvfi_insn,
+                            u_sys.u_top.rvfi_pc_wdata, timing_cycle);
+                        $fflush(timing_fd);
+                    end
+                    if (timing_insn_enable &&
+                        (u_sys.u_top.rvfi_pc_rdata >= timing_insn_lo) &&
+                        (u_sys.u_top.rvfi_pc_rdata < timing_insn_hi)) begin
+                        $fwrite(timing_fd,
+                            "INSN pc=%08x insn=%08x cycle=%0d\n",
+                            u_sys.u_top.rvfi_pc_rdata, u_sys.u_top.rvfi_insn,
+                            timing_cycle);
+                        $fflush(timing_fd);
+                    end
+                end
             end
             prev_timing_rsp_valid <= u_sys.array_rsp_valid;
-            prev_timing_rst       <= u_sys.inj_rst;
             prev_timing_trap      <= u_sys.u_top.rvfi_trap;
             prev_timing_inhibit   <= u_sys.u_top.u_ibex_top.u_ibex_core.cs_registers_i.mcountinhibit_q[0];
         end
     end
+
 `endif
 
 endmodule

@@ -136,6 +136,39 @@ class GeneratorTests(unittest.TestCase):
             self.assertEqual((out / "keep.txt").read_text(encoding="utf-8"),
                              "keep")
 
+    def test_bad_snapshot_not_repaired_by_later_good_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            package = temp / "package"
+            _mutated_package(PACKAGE, package)
+            bad = ce.verify_package(package)
+            shutil.copytree(PACKAGE, package, dirs_exist_ok=True)
+            with mock.patch.object(gen.ce, "verify_package", return_value=bad), \
+                    mock.patch.object(gen, "_run_host_validate") as host:
+                self.assertEqual(gen.main([
+                    "--package-dir", str(package),
+                    "--output-dir", str(temp / "data")]), 1)
+                host.assert_not_called()
+            self.assertFalse((temp / "data").exists())
+
+    def test_good_snapshot_survives_later_file_swap(self) -> None:
+        good = ce.verify_package(PACKAGE)
+        expected_header, expected_meta = gen._build_outputs(
+            good.manifest, good.reference, good.payloads)
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            package = temp / "package"
+            _mutated_package(PACKAGE, package)
+            with mock.patch.object(gen.ce, "verify_package", return_value=good), \
+                    mock.patch.object(gen, "_run_host_validate", return_value=0):
+                self.assertEqual(gen.main([
+                    "--package-dir", str(package),
+                    "--output-dir", str(temp / "data")]), 0)
+            self.assertEqual((temp / "data/layer_data.h").read_text(
+                encoding="utf-8"), expected_header)
+            self.assertEqual(json.loads((temp / "data/layer_data.json").read_text(
+                encoding="utf-8")), expected_meta)
+
 
 if __name__ == "__main__":
     unittest.main()

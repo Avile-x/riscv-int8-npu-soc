@@ -8,6 +8,10 @@
 
 #include <limits.h>
 
+#if defined(TIMING_REFCHECK_NEGATIVE)
+#include "layer_data.h"
+#endif
+
 volatile uint32_t timing_trap_seen = 0u;
 
 uint32_t timing_expected_inclusion(uint32_t scenario) {
@@ -33,6 +37,12 @@ int timing_decode_mcycle_triplet(uint32_t h0, uint32_t lo, uint32_t h1,
         return TIMING_ECOUNTER;
     }
     *value = ((uint64_t)h1 << 32) | (uint64_t)lo;
+#ifdef TIMING_DECODER_WORK_NEGATIVE
+    /* Negative control: keep the decode/writeback/return semantics but add
+     * extra work on the successful path. */
+    for (volatile uint32_t i = 0u; i < 64u; ++i) {
+    }
+#endif
     return TIMING_OK;
 }
 
@@ -46,22 +56,46 @@ int timing_apply_overhead(uint64_t raw_delta, uint64_t read_overhead,
 }
 
 #if defined(TIMING_HOST_TEST)
-int timing_read_mcycle64(uint64_t *value, uint32_t *retries) {
-    (void)value;
-    if (retries != NULL) {
-        *retries = 0u;
+#define TIMING_HOST_SCRIPT_MAX 64u
+static uint32_t timing_host_script[TIMING_HOST_SCRIPT_MAX];
+static size_t timing_host_script_len;
+static size_t timing_host_script_pos;
+
+void timing_host_load_script(const uint32_t *values, size_t count) {
+    if (values == NULL || count > TIMING_HOST_SCRIPT_MAX) {
+        count = 0u;
     }
-    return TIMING_ECOUNTER;
+    for (size_t i = 0u; i < count; ++i) {
+        timing_host_script[i] = values[i];
+    }
+    timing_host_script_len = count;
+    timing_host_script_pos = 0u;
 }
 
-int timing_measure_read_overhead(uint64_t *overhead, uint64_t samples[3],
-                                 uint32_t *max_retries) {
-    (void)overhead;
-    (void)samples;
-    if (max_retries != NULL) {
-        *max_retries = 0u;
+size_t timing_host_script_remaining(void) {
+    return timing_host_script_len - timing_host_script_pos;
+}
+
+static uint32_t timing_host_next_csr(void) {
+    if (timing_host_script_pos >= timing_host_script_len) {
+        return 0u;
     }
-    return TIMING_ECOUNTER;
+    return timing_host_script[timing_host_script_pos++];
+}
+
+static inline uint32_t timing_read_mcycleh(void) {
+    return timing_host_next_csr();
+}
+
+static inline uint32_t timing_read_mcycle(void) {
+    return timing_host_next_csr();
+}
+
+static inline uint32_t timing_read_mcountinhibit(void) {
+    return timing_host_next_csr();
+}
+
+static inline void timing_barrier(void) {
 }
 #else
 static inline uint32_t timing_read_mcycleh(void) {
@@ -85,11 +119,24 @@ static inline uint32_t timing_read_mcountinhibit(void) {
 static inline void timing_barrier(void) {
     __asm__ volatile("" ::: "memory");
 }
+#endif
+
+#if defined(TIMING_UNREACHABLE_NEGATIVE)
+volatile uint32_t timing_spurious_flag = 0u;
+#endif
 
 int timing_read_mcycle64(uint64_t *value, uint32_t *retries) {
     if (value == NULL) {
         return TIMING_EINVAL;
     }
+#if defined(TIMING_UNREACHABLE_NEGATIVE)
+    /* Negative control: keep an audited CSR read in a never-taken branch. */
+    if (timing_spurious_flag != 0u) {
+        uint32_t dead_value;
+        __asm__ volatile("csrr %0, mcycle" : "=r"(dead_value));
+        (void)dead_value;
+    }
+#endif
     if ((timing_read_mcountinhibit() & 1u) != 0u) {
         return TIMING_ECOUNTER;
     }
@@ -149,6 +196,7 @@ int timing_measure_read_overhead(uint64_t *overhead, uint64_t samples[3],
     return TIMING_OK;
 }
 
+#if !defined(TIMING_HOST_TEST)
 static int timing_measure(const LayerInput *in, LayerOutput *out,
                           uint32_t scenario, TimingRecord *record) {
     if (in == NULL || out == NULL || record == NULL) {
@@ -170,8 +218,11 @@ static int timing_measure(const LayerInput *in, LayerOutput *out,
     record->read_retries_start = 0u;
     record->read_retries_end = 0u;
     record->reset_epoch = 0u;
+    record->wrap_count = 0u;
     record->inclusion_mask = timing_expected_inclusion(scenario);
     record->function_ok = 0u;
+    record->output_hash = 0u;
+    record->output_count = 0u;
     record->status = TIMING_OK;
 
     if (record->inclusion_mask == 0u) {
@@ -191,20 +242,81 @@ static int timing_measure(const LayerInput *in, LayerOutput *out,
     timing_trap_seen = 0u;
     uint32_t r0 = 0u;
     uint32_t r1 = 0u;
+#ifdef TIMING_ORDER_NEGATIVE
+    /* Negative control: call the accepted layer path before both endpoint
+     * reads, so the runtime trace cannot bracket the call. */
+    timing_barrier();
+    const int layer_rc = (scenario == TIMING_SCENARIO_SOFTWARE)
+                             ? layer_run_software(in, out)
+                             : layer_run_npu(in, out, 1000000u);
     timing_barrier();
     if (timing_read_mcycle64(&record->raw_start, &r0) != TIMING_OK) {
         record->status = (uint32_t)TIMING_ECOUNTER;
         return TIMING_ECOUNTER;
     }
     timing_barrier();
-    const int layer_rc = (scenario == TIMING_SCENARIO_SOFTWARE)
-                             ? layer_run_software(in, out)
-                             : layer_run_npu(in, out, 1000000u);
+    for (volatile uint32_t delay = 0u; delay < 1000u; ++delay) {
+    }
     timing_barrier();
     if (timing_read_mcycle64(&record->raw_end, &r1) != TIMING_OK) {
         record->status = (uint32_t)TIMING_ECOUNTER;
         return TIMING_ECOUNTER;
     }
+#else
+    timing_barrier();
+    if (timing_read_mcycle64(&record->raw_start, &r0) != TIMING_OK) {
+        record->status = (uint32_t)TIMING_ECOUNTER;
+        return TIMING_ECOUNTER;
+    }
+#ifdef TIMING_PRE_CALL_WORK_NEGATIVE
+    /* Negative control: extra work after the start read, before the layer
+     * call, while keeping the functional result unchanged. */
+    for (volatile uint32_t i = 0u; i < 100u; ++i) {
+    }
+#endif
+#ifdef TIMING_RESET_NEGATIVE
+    /* Negative control: reset inside the measured interval, after the start
+     * read and before the accepted layer call. */
+    {
+        extern void timing_test_reset_hook(void);
+        timing_test_reset_hook();
+    }
+#endif
+#ifdef TIMING_BYPASS_NEGATIVE
+    /* Negative control: read mcycle directly instead of through the audited
+     * helper, so the runtime trace has an unapproved read location. */
+    {
+        uint32_t bypass_value;
+        __asm__ volatile("csrr %0, mcycle" : "=r"(bypass_value));
+        (void)bypass_value;
+    }
+#endif
+    timing_barrier();
+    const int layer_rc = (scenario == TIMING_SCENARIO_SOFTWARE)
+                             ? layer_run_software(in, out)
+                             : layer_run_npu(in, out, 1000000u);
+#ifdef TIMING_REFCHECK_NEGATIVE
+    /* Negative control: compare raw/final references after the layer returns
+     * and before the end read, keeping the functional result unchanged. */
+    for (uint32_t i = 0u; i < in->batch * 16u; ++i) {
+        if (out->raw[i] != kLayerRawRef[i] ||
+            out->final[i] != kLayerFinalRef[i]) {
+            return TIMING_ELAYER;
+        }
+    }
+#endif
+#ifdef TIMING_UART_NEGATIVE
+    /* Negative control: emit UART after the layer returns and before the
+     * end sampling read, while keeping the functional result unchanged. */
+    *(volatile uint32_t *)0x00020000u = 0x58u;
+    *(volatile uint32_t *)0x00020000u = 0x0au;
+#endif
+    timing_barrier();
+    if (timing_read_mcycle64(&record->raw_end, &r1) != TIMING_OK) {
+        record->status = (uint32_t)TIMING_ECOUNTER;
+        return TIMING_ECOUNTER;
+    }
+#endif
     timing_barrier();
     record->read_retries_start = r0;
     record->read_retries_end = r1;
@@ -250,4 +362,4 @@ int measure_end_to_end_cycles(const LayerInput *in, LayerOutput *out,
     (void)repeats;
     return timing_measure(in, out, TIMING_SCENARIO_END_TO_END, record);
 }
-#endif
+#endif /* !TIMING_HOST_TEST */

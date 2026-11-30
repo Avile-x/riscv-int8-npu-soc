@@ -468,6 +468,25 @@ class SystemSourceEntriesTests(unittest.TestCase):
         self.assertIn(str(ROOT / "tb/soc/ibex_npu_system_main.cc"), cpp)
 
 
+class SystemAssertionNegativeTests(unittest.TestCase):
+    def test_requires_actual_failure_marker_and_no_success(self):
+        marker = "PE_RTL_ASSERT_FAIL reason=weight_we_and_pipe_en"
+        with tempfile.TemporaryDirectory() as temp:
+            for code, output, accepted in ((-6, marker, True), (0, marker, False),
+                    (-6, "unrelated error", False), (-6, marker * 2, False),
+                    (-6, marker + "\nMMIO_TEST_PASS", False)):
+                with self.subTest(code=code, output=output), mock.patch.object(
+                        check_mmio, "run_and_log",
+                        return_value=CompletedProcess([], code, output, "")):
+                    if accepted:
+                        check_mmio._system_assertion_negative(
+                            Path("sim"), Path(temp), Path("firmware.elf"))
+                    else:
+                        with self.assertRaises(MmioFailure):
+                            check_mmio._system_assertion_negative(
+                                Path("sim"), Path(temp), Path("firmware.elf"))
+
+
 class ValidateSystemConsoleTests(unittest.TestCase):
     def test_run_a_ok(self):
         metrics = _validate_system_console(

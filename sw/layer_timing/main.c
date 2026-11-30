@@ -13,7 +13,9 @@
 
 #define SIM_CTRL_BASE 0x20000u
 #define SIM_CTRL_OUT 0x00000u
+#define SIM_CTRL_INJECT 0x00004u
 #define SIM_CTRL_CTRL 0x00008u
+#define RESET_TRIGGER 0x52u
 
 #define TIMING_TEST_VALUES 256u
 
@@ -39,6 +41,11 @@ static uint32_t checks_run;
 static int32_t raw_out[TIMING_TEST_VALUES];
 static int8_t final_out[TIMING_TEST_VALUES];
 static uint32_t padding_sum[16];
+static uint32_t output_hash_value;
+
+#ifdef TIMING_RESET_NEGATIVE
+static volatile uint32_t reset_phase __attribute__((section(".data"))) = 0u;
+#endif
 
 __attribute__((noreturn)) void platform_finish(int status);
 
@@ -162,6 +169,35 @@ static LayerInput make_input(void) {
     return in;
 }
 
+static uint32_t fnv_step(uint32_t hash, uint8_t value) {
+    hash ^= (uint32_t)value;
+    return hash * 16777619u;
+}
+
+static uint32_t compute_output_hash(void) {
+    uint32_t hash = 2166136261u;
+    for (uint32_t i = 0; i < (uint32_t)TIMING_BATCH * 16u; ++i) {
+        const uint32_t raw = (uint32_t)raw_out[i];
+        hash = fnv_step(hash, (uint8_t)(raw & 0xFFu));
+        hash = fnv_step(hash, (uint8_t)((raw >> 8) & 0xFFu));
+        hash = fnv_step(hash, (uint8_t)((raw >> 16) & 0xFFu));
+        hash = fnv_step(hash, (uint8_t)((raw >> 24) & 0xFFu));
+        hash = fnv_step(hash, (uint8_t)final_out[i]);
+    }
+    return hash;
+}
+
+#ifdef TIMING_RESET_NEGATIVE
+void timing_test_reset_hook(void) {
+    reset_phase = 1u;
+    *(volatile uint32_t *)(SIM_CTRL_BASE + SIM_CTRL_INJECT) =
+        (uint32_t)RESET_TRIGGER;
+    for (;;) {
+        __asm__ volatile("wfi");
+    }
+}
+#endif
+
 static void verify_output(const LayerOutput *out) {
     const uint32_t batch = TIMING_BATCH;
     const uint32_t rows = ((batch + 3u) / 4u) * 4u;
@@ -187,6 +223,12 @@ static void verify_output(const LayerOutput *out) {
 }
 
 int main(void) {
+#ifdef TIMING_RESET_NEGATIVE
+    if (reset_phase != 0u) {
+        puts_raw("TIMING_RESET_OBSERVED\n");
+        platform_finish(0);
+    }
+#endif
     compute_padding_sums();
     LayerInput in = make_input();
     LayerOutput out = {0};
@@ -216,6 +258,9 @@ int main(void) {
 
     verify_output(&out);
     record.function_ok = 1u;
+    output_hash_value = compute_output_hash();
+    record.output_hash = output_hash_value;
+    record.output_count = (uint32_t)TIMING_BATCH * 16u;
     puts_raw("TIMING_SAMPLE schema=");
     put_u32(record.schema_version);
     puts_raw(" scenario=");
@@ -250,6 +295,10 @@ int main(void) {
     put_u32(record.reset_epoch);
     puts_raw(" inclusion=");
     put_u32(record.inclusion_mask);
+    puts_raw(" wrap_count=0 output_hash=");
+    put_u32(record.output_hash);
+    puts_raw(" output_count=");
+    put_u32(record.output_count);
     puts_raw(" function_ok=1\n");
 
     puts_raw("TIMING_FUNCTION_PASS checks=");

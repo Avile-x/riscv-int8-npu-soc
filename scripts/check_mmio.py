@@ -151,7 +151,7 @@ CYCLES_RE = re.compile(r"^Cycles:\s+(\d+)\s*$", re.MULTILINE)
 INSTRET_RE = re.compile(r"^Instructions Retired:\s+(\d+)\s*$", re.MULTILINE)
 
 FORBIDDEN_UNIT = ("MMIO_ASSERT_FAIL",)
-FORBIDDEN_SYSTEM = ("SYS_ASSERT_FAIL", "MMIO_ASSERT_FAIL")
+FORBIDDEN_SYSTEM = ("SYS_ASSERT_FAIL", "MMIO_ASSERT_FAIL", "PE_RTL_ASSERT_FAIL")
 
 
 class MmioFailure(RuntimeError):
@@ -2098,12 +2098,16 @@ def _build_system(build_dir: Path) -> Path:
     argv = [
         str(state.verilator),
         "--cc",
+        "--assert",
         "-f",
         str(filelist),
         "--unroll-count",
         "72",
         "-Wall",
         "-Wwarn-IMPERFECTSCH",
+        # Enabling upstream assertions exposes three Ibex combinational
+        # scheduling cycles. Keep diagnostics visible; Verilator settles them.
+        "-Wno-fatal",
         # npu RTL/TB carry `timescale 1ns/1ps (inert here: no delays in the
         # system build); upstream Ibex modules have none.
         "-Wno-TIMESCALEMOD",
@@ -2132,6 +2136,14 @@ def _build_system(build_dir: Path) -> Path:
             f"system Verilator build failed with exit {cp.returncode}; "
             f"see {log_path}"
         )
+    for line in _combined(cp).splitlines():
+        if line.startswith("%Warning-"):
+            allowed = (line.startswith("%Warning-UNOPTFLAT:") and
+                       str(state.ibex_root / "rtl") + "/" in line and
+                       any(line.endswith("." + name + "'") for name in
+                           ("en_wb", "instr_executing_spec", "id_in_ready")))
+            if not allowed:
+                raise MmioFailure(f"unreviewed system Verilator warning: {line}")
     make_log = build_dir / "make_build.log"
     make_argv = [
         "make",
@@ -2346,6 +2358,21 @@ def _system_unexpected_trap(
     )
 
 
+def _system_assertion_negative(simulator: Path, build_dir: Path, elf: Path) -> None:
+    run_dir = build_dir / "run_assert_negative"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    cp = run_and_log([str(simulator), f"--meminit=ram,{elf}",
+                      "+ibex_tracer_enable=0", "+npu_assert_negative"],
+                     run_dir, SYS_RUN_TIMEOUT_S, run_dir / "console.log")
+    console = _combined(cp)
+    if cp.returncode == 0 or console.count(
+            "PE_RTL_ASSERT_FAIL reason=weight_we_and_pipe_en") != 1:
+        raise MmioFailure("system RTL assertion negative did not fail as expected")
+    if "MMIO_TEST_PASS" in console:
+        raise MmioFailure("system assertion negative emitted success")
+    print("MMIO_SYSTEM_ASSERT_NEGATIVE_PASS")
+
+
 def check_system(build_dir: Path) -> None:
     """System phase: firmware builds with structural/disassembly checks, the
     Verilator system build and the three real-Ibex runs (positive, timeout
@@ -2353,6 +2380,7 @@ def check_system(build_dir: Path) -> None:
     prepare_build_dir(build_dir, BUILD_ROOT, MmioFailure)
     elfs = _build_firmware_variants(build_dir)
     simulator = _build_system(build_dir)
+    _system_assertion_negative(simulator, build_dir, elfs["normal"])
     _system_positive(simulator, build_dir, elfs["normal"])
     _system_negative(simulator, build_dir, elfs["timeout"])
     _system_unexpected_trap(simulator, build_dir, elfs["unexpected_trap"])
@@ -2375,6 +2403,7 @@ def check_negative(
     prepare_build_dir(sys_build_dir, BUILD_ROOT, MmioFailure)
     elfs = _build_firmware_variants(sys_build_dir)
     simulator = _build_system(sys_build_dir)
+    _system_assertion_negative(simulator, sys_build_dir, elfs["normal"])
     _system_negative(simulator, sys_build_dir, elfs["timeout"])
     _system_unexpected_trap(simulator, sys_build_dir, elfs["unexpected_trap"])
 

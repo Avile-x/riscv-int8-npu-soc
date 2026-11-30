@@ -18,7 +18,8 @@ import re
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Sequence
 from urllib.parse import urljoin, urlsplit
@@ -263,16 +264,23 @@ def _download(
     current = _validate_https_url(url)
     visited = {current}
     redirects = 0
+    deadline = time.monotonic() + timeouts.total_s
     while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise FetchError(2, f"download deadline exceeded: {url}")
         status = _run_curl(
             current,
             destination,
             headers,
             curl=curl,
-            timeouts=timeouts,
+            timeouts=replace(timeouts, total_s=remaining,
+                             connect_s=min(timeouts.connect_s, remaining)),
             log_path=log_path,
             ssl_no_revoke=ssl_no_revoke,
         )
+        if time.monotonic() >= deadline:
+            raise FetchError(2, f"download deadline exceeded: {url}")
         if status == 200:
             return
         if status in REDIRECT_STATUSES:

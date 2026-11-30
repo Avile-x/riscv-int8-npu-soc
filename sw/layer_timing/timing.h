@@ -55,8 +55,11 @@ typedef struct {
     uint32_t read_retries_start;
     uint32_t read_retries_end;
     uint32_t reset_epoch;
+    uint32_t wrap_count;
     uint32_t inclusion_mask;
     uint32_t function_ok;
+    uint32_t output_hash;
+    uint32_t output_count;
     uint32_t status;
 } TimingRecord;
 
@@ -75,5 +78,11 @@ int measure_software_cycles(const LayerInput *in, LayerOutput *out,
                             uint32_t repeats, TimingRecord *record);
 int measure_end_to_end_cycles(const LayerInput *in, LayerOutput *out,
                               uint32_t repeats, TimingRecord *record);
+
+#if defined(TIMING_HOST_TEST)
+/* Scripted CSR source for exercising the production read loop on the host. */
+void timing_host_load_script(const uint32_t *values, size_t count);
+size_t timing_host_script_remaining(void);
+#endif
 
 #endif
