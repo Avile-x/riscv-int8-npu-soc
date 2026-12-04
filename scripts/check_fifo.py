@@ -26,22 +26,27 @@ SYNTH_TIMEOUT_S = 120.0
 WSLPATH_TIMEOUT_S = 10.0
 
 SIM_DONE_RE = re.compile(
-    r"^ASYNC_FIFO_SIM_DONE checks=(\d+) depth2=(\d+) depth4=(\d+)$"
+    r"^ASYNC_FIFO_SIM_DONE checks=(\d+) depth2=(\d+) depth4=(\d+) "
+    r"depth8=(\d+)$"
 )
 CASE_PASS_RE = re.compile(
-    r"^ASYNC_FIFO_CASE_PASS case=(\d+) depth=(\d+) checks=(\d+)$"
+    r"^ASYNC_FIFO_CASE_PASS case=(\d+) depth=(\d+) checks=(\d+) "
+    r"overlap=(\d+) same_edge=(\d+) expect_same_edge=(\d+)$"
+)
+ACCEPT_TIME_RE = re.compile(
+    r"^ASYNC_FIFO_DEBUG case=(\d+) ([wr])_accept t=(\d+)$"
 )
 
+ERROR_MARKER = r"\bERROR\b"
 SIM_FORBIDDEN = (
-    r"%Error",
+    ERROR_MARKER,
     r"ASYNC_FIFO_FAIL",
-    r"FATAL",
+    r"\bFATAL\b",
 )
 SIM4_FORBIDDEN = (
-    r"error:",
-    r"syntax error",
+    ERROR_MARKER,
     r"ASYNC_FIFO_FAIL",
-    r"FATAL",
+    r"\bFATAL\b",
 )
 SYNTH_FORBIDDEN = (
     r"ERROR:",
@@ -74,12 +79,21 @@ def _fail_on_patterns(text: str, patterns: tuple[str, ...], label: str) -> None:
 def _parse_sim_log(text: str) -> tuple[int, int, int]:
     done_lines = []
     case_lines = []
+    accept_times: dict[int, dict[str, list[int]]] = {}
     for raw in text.splitlines():
         line = raw.strip()
         if line.startswith("ASYNC_FIFO_SIM_DONE"):
             done_lines.append(line)
         elif line.startswith("ASYNC_FIFO_CASE_PASS"):
             case_lines.append(line)
+        else:
+            accept = ACCEPT_TIME_RE.fullmatch(line)
+            if accept is not None:
+                case_id = int(accept.group(1))
+                per_case = accept_times.setdefault(
+                    case_id, {"w": [], "r": []}
+                )
+                per_case[accept.group(2)].append(int(accept.group(3)))
 
     if len(done_lines) != 1:
         raise FifoFailure(
@@ -95,21 +109,69 @@ def _parse_sim_log(text: str) -> tuple[int, int, int]:
         if match is None:
             raise FifoFailure(f"malformed ASYNC_FIFO_CASE_PASS: {line!r}")
         cases.append(
-            (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+            (
+                int(match.group(1)),
+                int(match.group(2)),
+                int(match.group(3)),
+                int(match.group(4)),
+                int(match.group(5)),
+                int(match.group(6)),
+            )
         )
-    if len(cases) != 2:
-        raise FifoFailure(f"expected two case PASS markers, got {cases!r}")
-    by_depth = {depth: (case, checks) for case, depth, checks in cases}
-    if sorted(by_depth) != [2, 4]:
-        raise FifoFailure(f"expected depth 2 and 4 cases, got {cases!r}")
-    for depth, (case, checks) in by_depth.items():
-        if case != depth or checks <= 0:
+    if len(cases) != 3:
+        raise FifoFailure(f"expected three case PASS markers, got {cases!r}")
+    by_depth = {
+        depth: (case, checks, overlap, same_edge, expect_same_edge)
+        for case, depth, checks, overlap, same_edge, expect_same_edge in cases
+    }
+    if sorted(by_depth) != [2, 4, 8]:
+        raise FifoFailure(f"expected depth 2, 4 and 8 cases, got {cases!r}")
+    for depth, (
+        case,
+        checks,
+        overlap,
+        same_edge,
+        expect_same_edge,
+    ) in by_depth.items():
+        if case != depth or checks <= 0 or overlap <= 0:
             raise FifoFailure(f"invalid case marker for depth {depth}: {cases!r}")
+        accepted = accept_times.get(case)
+        if accepted is None or not accepted["w"] or not accepted["r"]:
+            raise FifoFailure(
+                f"case {case} did not log both-domain acceptance timestamps"
+            )
+        timestamp_same_edge = sum(
+            1
+            for w_time in accepted["w"]
+            for r_time in accepted["r"]
+            if w_time == r_time
+        )
+        if timestamp_same_edge != same_edge:
+            raise FifoFailure(
+                f"case {case} same_edge={same_edge} does not match "
+                f"acceptance timestamps {accepted!r}"
+            )
+        if depth == 8:
+            if expect_same_edge != 1 or same_edge <= 0:
+                raise FifoFailure(
+                    f"same-edge case lacks same-edge coverage: {cases!r}"
+                )
+        else:
+            if expect_same_edge != 0 or same_edge != 0:
+                raise FifoFailure(
+                    f"async case reports unexpected same-edge coverage: {cases!r}"
+                )
 
     total = int(done.group(1))
     d2 = int(done.group(2))
     d4 = int(done.group(3))
-    if d2 != by_depth[2][1] or d4 != by_depth[4][1] or total != d2 + d4:
+    d8 = int(done.group(4))
+    if (
+        d2 != by_depth[2][1]
+        or d4 != by_depth[4][1]
+        or d8 != by_depth[8][1]
+        or total != d2 + d4 + d8
+    ):
         raise FifoFailure(
             "ASYNC_FIFO_SIM_DONE checks do not match case checks: "
             f"done={done_lines[0]!r} cases={cases!r}"
@@ -338,11 +400,92 @@ def check_synthesis(build_dir: Path) -> None:
     print("synthesis PASS: top=async_fifo")
 
 
+MUTATIONS = (
+    (
+        "read_data_invert",
+        "assign rdata_o = mem[rbin_q[ADDR_W-1:0]];",
+        "assign rdata_o = rinc_i ? ~mem[rbin_q[ADDR_W-1:0]] : "
+        "mem[rbin_q[ADDR_W-1:0]];",
+    ),
+    (
+        "write_data_invert_during_read",
+        "if (wfire)\n                mem[wbin_q[ADDR_W-1:0]] <= wdata_i;",
+        "if (wfire)\n                mem[wbin_q[ADDR_W-1:0]] <= "
+        "(rinc_i ? ~wdata_i : wdata_i);",
+    ),
+)
+
+
+def check_mutations() -> None:
+    source = (ROOT / "rtl/cdc/async_fifo.sv").read_text(encoding="utf-8")
+    tb = ROOT / "tb/cdc/tb_async_fifo.sv"
+    for name, old, new in MUTATIONS:
+        mutated = source.replace(old, new, 1)
+        if mutated == source:
+            raise FifoFailure(f"mutation {name} pattern not found")
+        build_dir = BUILD_ROOT / f"fifo_mut_{name}"
+        prepare_build_dir(build_dir, BUILD_ROOT, FifoFailure)
+        mutated_path = build_dir / "async_fifo_mut.sv"
+        mutated_path.write_text(mutated, encoding="utf-8")
+        obj_dir = build_dir / "obj"
+        compile_log = build_dir / "compile.log"
+        run_log = build_dir / "run.log"
+        binary = obj_dir / "sim_mut"
+        compile_argv = [
+            "verilator",
+            "--binary",
+            "--assert",
+            "--timing",
+            "--trace",
+            "-Wall",
+            "-Wno-fatal",
+            f"-I{ROOT / 'rtl/cdc'}",
+            "--top-module",
+            SIM_TOP,
+            "--Mdir",
+            str(obj_dir),
+            "-o",
+            "sim_mut",
+            str(mutated_path),
+            str(tb),
+        ]
+        compile_result = run_and_log(
+            compile_argv, ROOT, SIM_COMPILE_TIMEOUT_S, compile_log
+        )
+        if compile_result.returncode != 0:
+            raise FifoFailure(
+                f"mutation {name} failed to compile; see {compile_log}"
+            )
+        _fail_on_patterns(
+            _combined(compile_result),
+            (r"%Error",),
+            f"mutation {name} compile",
+        )
+        if not binary.is_file():
+            raise FifoFailure(f"mutation {name} binary missing")
+        run_result = run_and_log(
+            [str(binary)], build_dir, SIM_RUN_TIMEOUT_S, run_log
+        )
+        run_text = _combined(run_result)
+        if run_result.returncode == 0:
+            raise FifoFailure(
+                f"mutation {name} unexpectedly passed; see {run_log}"
+            )
+        if "ASYNC_FIFO_FAIL" not in run_text or "ASYNC_FIFO_SIM_DONE" in run_text:
+            raise FifoFailure(
+                f"mutation {name} did not fail through TB scoreboard; "
+                f"see {run_log}"
+            )
+        print(f"mutation REJECT: {name}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Run the V3-T02 asynchronous FIFO simulation, four-state, or synthesis check."
     )
-    parser.add_argument("kind", choices=("sim", "sim4", "synth", "all"))
+    parser.add_argument(
+        "kind", choices=("sim", "sim4", "synth", "mutations", "all")
+    )
     args = parser.parse_args()
 
     try:
@@ -360,6 +503,8 @@ def main() -> int:
                 counts = sim4_counts
         if args.kind in ("synth", "all"):
             check_synthesis(BUILD_ROOT / "fifo_synth")
+        if args.kind in ("mutations", "all"):
+            check_mutations()
         if args.kind == "all":
             assert counts is not None
             print(
