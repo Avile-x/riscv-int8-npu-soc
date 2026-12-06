@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the V3-T02 asynchronous FIFO gate parser.
+"""Unit tests for the asynchronous FIFO log parser.
 
 Only pure log validation is exercised here; the real toolchain runs happen in
 ``scripts/check_fifo.py all``. Nothing here proves RTL behaviour.

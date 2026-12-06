@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 `include "npu_types.sv"
 
-// Flat 128-bit A/B codes and 512-bit result word to the accepted V1 array.
+// Unpack the two 128-bit operands for the V1 array and pack the 512-bit result.
 module v3_array_adapter (
     input  logic         clk,
     input  logic         rst,

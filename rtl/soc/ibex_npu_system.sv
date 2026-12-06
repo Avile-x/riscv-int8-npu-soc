@@ -1,6 +1,6 @@
-// V2-T02-B NPU system: upstream ibex_simple_system (lowRISC Ibex v2.1.0,
+// Single-clock NPU system based on upstream ibex_simple_system (lowRISC Ibex v2.1.0,
 // Apache-2.0) with a fourth bus device (NPU MMIO), the V1 systolic array and
-// the result-drain adapter (v2-mmio-spec.md §8). Upstream RTL is unmodified;
+// the result-drain adapter. Upstream RTL is unmodified;
 // all NPU logic lives here, in npu_mmio.sv and npu_types.sv.
 //
 // Simulation-only fault injection (`ifndef SYNTHESIS`):
@@ -165,8 +165,8 @@ module ibex_npu_system (
   assign npu_cmd_ready = array_req_ready && !block_issue;
   assign array_req_valid = npu_cmd_valid && npu_cmd_ready;
 
-  // Unpack the packed command into the array's matrix ports (row-major,
-  // v2-mmio-spec.md §4.3).
+  // Unpack the packed command into the array's matrix ports (row-major).
+  // Each word holds one matrix row.
   always_comb begin
     for (int r = 0; r < 4; r++) begin
       for (int c = 0; c < 4; c++) begin
@@ -176,7 +176,7 @@ module ibex_npu_system (
     end
   end
 
-  // Drain adapter (v2-mmio-spec.md §8.2): converts the array's single
+  // The drain adapter converts the array's single
   // 16-element response into 16 sequential npu_result_t beats. The array is
   // only released when the last beat (index 15) is accepted.
   always_ff @(posedge clk_sys) begin
@@ -442,7 +442,7 @@ module ibex_npu_system (
   // Deterministic simulation-only fault injection. The injected reset is
   // triggered by a firmware write of 0x52 ('R') to SimCtrl offset 0x20004
   // (outside CHAR_OUT/SIM_CTRL, so it is not written into the device log)
-  // and lasts 9 cycles (>= 2 required by v2-mmio-spec.md §2.3).
+  // and holds reset for 9 cycles.
   // +npu_block_issue holds the command handshake until that injected reset
   // completes.
   logic [7:0] inj_cnt;

@@ -1,5 +1,5 @@
 /*
- * V2-T03-B workload spec validation (D-05 §6 rules 1-12) and SHA-256.
+ * Workload and export manifest validation, including SHA-256.
  *
  * Stable first-error codes: on failure validate_workload_spec() leaves the
  * first violated rule name in workload_spec_last_error().

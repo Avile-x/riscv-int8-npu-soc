@@ -253,7 +253,7 @@ module tb_pe_ws;
         post_act[1] = 8'sd2; post_psum[1] = 32'sd100;
         post_act[2] = 8'sd3; post_psum[2] = 32'sd200;
 
-        // ---- 独立负路径：强制 X/Z，检查 scoreboard 真实判败 ----
+        // ---- 独立负路径：强制 X/Z，检查 scoreboard 真实判定失败 ----
         if ($test$plusargs("inject_x")) begin
             run_cycle(1'b1, 1'b0, 1'b0, 8'h00, 8'h00, 1'b0, 32'sd0, 1'b0);
 `ifndef VERILATOR

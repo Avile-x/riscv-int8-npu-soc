@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""V1-T05 synthesis, full regression and V1 stage-acceptance gate."""
+"""Synthesize the PE and array and run the V1 regression."""
 
 from __future__ import annotations
 
@@ -197,64 +197,64 @@ class _RegressionSpec(NamedTuple):
 REGRESSION_SPECS = (
     _RegressionSpec(
         "unittest",
-        ("python3", "-m", "unittest", "discover", "-s", "tests", "-v"),
+        (sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"),
         180.0,
         f"UNITTEST_OK tests={EXPECTED_UNITTEST_TESTS}",
     ),
     _RegressionSpec(
         "pe-sim",
-        ("python3", "scripts/check_pe.py", "sim"),
+        (sys.executable, "scripts/check_pe.py", "sim"),
         REGRESSION_TIMEOUT_S,
         f"PE_PASS checks={EXPECTED_PE_CHECKS}",
     ),
     _RegressionSpec(
         "pe-sim4",
-        ("python3", "scripts/check_pe.py", "sim4"),
+        (sys.executable, "scripts/check_pe.py", "sim4"),
         REGRESSION_TIMEOUT_S,
         f"PE_PASS checks={EXPECTED_PE_CHECKS}",
         ("x", "z", "act_only", "psum_only", "illegal_control"),
     ),
     _RegressionSpec(
         "pe-synth",
-        ("python3", "scripts/check_pe.py", "synth"),
+        (sys.executable, "scripts/check_pe.py", "synth"),
         180.0,
         f"SYNTH_PASS top={PE_TOP}",
     ),
     _RegressionSpec(
         "array-sim",
-        ("python3", "scripts/check_array.py", "sim"),
+        (sys.executable, "scripts/check_array.py", "sim"),
         REGRESSION_TIMEOUT_S,
         EXPECTED_ARRAY_PASS,
     ),
     _RegressionSpec(
         "array-sim4",
-        ("python3", "scripts/check_array.py", "sim4"),
+        (sys.executable, "scripts/check_array.py", "sim4"),
         REGRESSION_TIMEOUT_S,
         EXPECTED_ARRAY_PASS,
         ("x", "z", "mismatch", "watchdog", "pe_timing", "pe_weight"),
     ),
     _RegressionSpec(
         "smoke-sim",
-        ("python3", "scripts/check_smoke.py", "sim"),
+        (sys.executable, "scripts/check_smoke.py", "sim"),
         180.0,
         f"SMOKE_PASS checks={EXPECTED_SMOKE_CHECKS}",
     ),
     _RegressionSpec(
         "smoke-sim4",
-        ("python3", "scripts/check_smoke.py", "sim4"),
+        (sys.executable, "scripts/check_smoke.py", "sim4"),
         180.0,
         f"SMOKE_PASS checks={EXPECTED_SMOKE_CHECKS}",
         ("X", "Z"),
     ),
     _RegressionSpec(
         "smoke-synth",
-        ("python3", "scripts/check_smoke.py", "synth"),
+        (sys.executable, "scripts/check_smoke.py", "synth"),
         180.0,
         "SYNTH_PASS top=smoke_counter",
     ),
     _RegressionSpec(
         "runner-negative",
-        ("python3", "scripts/test_runner_negative.py"),
+        (sys.executable, "scripts/test_runner_negative.py"),
         300.0,
         f"RUNNER_NEGATIVE_PASS cases={EXPECTED_NEGATIVE_CASES}",
     ),
@@ -460,7 +460,7 @@ def _parse_synth_stats(
     )
 
 
-PE_YOSYS_SCRIPT = """# V1-T05 fixed PE synthesis flow
+PE_YOSYS_SCRIPT = """# PE synthesis
 read_verilog -sv -DSYNTHESIS -Irtl/core rtl/core/pe_ws.sv
 hierarchy -check -top pe_ws
 proc
@@ -479,7 +479,7 @@ log "FINAL_END"
 log "SYNTH_DONE top=pe_ws"
 """
 
-ARRAY_YOSYS_SCRIPT = """# V1-T05 fixed array synthesis flow
+ARRAY_YOSYS_SCRIPT = """# Array synthesis
 read_verilog -sv -DSYNTHESIS -Irtl/core rtl/core/pe_ws.sv rtl/core/systolic_array_4x4.sv
 hierarchy -check -top systolic_array_4x4
 proc
@@ -1334,7 +1334,7 @@ def validate_v1_gate(
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Run V1-T05 synthesis, full regression and the V1 acceptance gate. "
+            "Run V1 synthesis and regression. "
             "With no phase, runs all three."
         )
     )

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the V2-T02-B NPU MMIO gate (scripts/check_mmio.py).
+"""Unit tests for scripts/check_mmio.py.
 
 Only the pure validation helpers are exercised here; the real toolchain runs
 happen in ``scripts/check_mmio.py all``. Nothing here proves RTL behaviour.
@@ -89,7 +89,7 @@ Instructions Retired: 5000
 
 # ---------------------------------------------------------------------------
 # Synthetic final-ELF fixtures: a real-shaped trap_entry and the three
-# audited driver bodies (spec §10.6 access sequences).
+# driver bodies checked by the MMIO fence audit.
 # ---------------------------------------------------------------------------
 
 _ABI_NAMES = {

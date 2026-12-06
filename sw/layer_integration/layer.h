@@ -1,5 +1,5 @@
 /*
- * V2-T04-B layer integration interface (spec §8).
+ * Single-layer inference interface.
  *
  * SPDX-License-Identifier: MIT
  */

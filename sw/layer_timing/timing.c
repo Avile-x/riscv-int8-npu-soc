@@ -1,5 +1,5 @@
 /*
- * V2-T05-B timing acquisition. No layer semantics are duplicated here.
+ * Cycle measurement for the software and NPU paths.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -243,7 +243,7 @@ static int timing_measure(const LayerInput *in, LayerOutput *out,
     uint32_t r0 = 0u;
     uint32_t r1 = 0u;
 #ifdef TIMING_ORDER_NEGATIVE
-    /* Negative control: call the accepted layer path before both endpoint
+    /* Negative control: call the layer function before both endpoint
      * reads, so the runtime trace cannot bracket the call. */
     timing_barrier();
     const int layer_rc = (scenario == TIMING_SCENARIO_SOFTWARE)
@@ -276,7 +276,7 @@ static int timing_measure(const LayerInput *in, LayerOutput *out,
 #endif
 #ifdef TIMING_RESET_NEGATIVE
     /* Negative control: reset inside the measured interval, after the start
-     * read and before the accepted layer call. */
+     * read and before the layer call. */
     {
         extern void timing_test_reset_hook(void);
         timing_test_reset_hook();

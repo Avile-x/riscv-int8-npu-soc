@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""V1-T03 single-PE build and verification entry."""
+"""Build and check the PE."""
 
 from __future__ import annotations
 
@@ -416,7 +416,7 @@ def check_four_state(build_dir: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Run the V1-T03 single-PE simulation, four-state, or synthesis check."
+        description="Run the single-PE simulation, four-state, or synthesis check."
     )
     parser.add_argument("kind", choices=("sim", "sim4", "synth"))
     args = parser.parse_args()

@@ -6,8 +6,8 @@
 /* verilator lint_off SYNCASYNCNET */
 
 // V3 CPU<->NPU bridge. Command/result payloads cross only through the
-// accepted async_fifo instances; every other crossing is a 2FF level or a
-// four-phase handshake. See docs/architecture/v3-cdc-fifo-spec.md.
+// async_fifo instances. Other signals use 2FF synchronization or a
+// four-phase handshake. See docs/design.md §5 and §6.
 module npu_cdc_bridge (
     // CPU domain
     input  logic        clk_cpu,

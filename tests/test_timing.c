@@ -1,5 +1,5 @@
 /*
- * V2-T05-B native timing contract tests (no CSR access).
+ * Host tests for cycle measurement helpers (no CSR access).
  *
  * SPDX-License-Identifier: MIT
  */

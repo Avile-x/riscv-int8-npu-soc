@@ -1,8 +1,8 @@
 /*
- * V2-T04-B host-side WorkloadSpec validation.
+ * Host-side WorkloadSpec validation.
  *
  * Includes the generated host_spec.h (package-derived, read-only) and calls
- * the accepted validate_workload_spec for P=16, P=4 and P=1. No C++ runtime
+ * validate_workload_spec for batch sizes 16, 4 and 1. No C++ runtime
  * is linked into the Ibex firmware.
  *
  * SPDX-License-Identifier: MIT

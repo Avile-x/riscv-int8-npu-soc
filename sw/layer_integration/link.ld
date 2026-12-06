@@ -1,7 +1,7 @@
 /*
- * V2-T04-B layer integration linker script.
+ * Layer integration linker script.
  *
- * Based on the verified V2-T01/V2-T02 simple-system boot mechanism:
+ * Based on the verified /simple-system boot mechanism:
  *   RAM   0x00100000 .. 0x00135FFF  vectors/text/rodata/data/bss
  *   STACK 0x00136000 .. 0x00137FFF 8 KiB stack, top at _stack_start=0x138000
  * Static data must end before 0x136000; check_layer.py verifies the final ELF.

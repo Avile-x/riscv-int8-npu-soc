@@ -4,7 +4,7 @@
 // V3 dual-clock NPU system. CPU domain: Ibex, bus, RAM, SimCtrl, Timer and
 // the V3 MMIO adapter. NPU domain: bridge, array adapter and the V1 array.
 // Reset release is synchronized in each domain; local request inputs support
-// the single-side reset injection required by the accepted verification plan.
+// single-side reset tests.
 module ibex_npu_dualclock_system (
     input  logic clk_cpu,
     input  logic clk_npu,

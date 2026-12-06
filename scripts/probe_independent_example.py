@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Hand-checkable D-05 tiling/weight-direction/bias-once example.
+"""Hand-checkable V2 workload spec tiling/weight-direction/bias-once example.
 
-Self-authored probe script under version control. Output stays in
-artifacts/E-20261025-15/. Required mismatch counts are enforced; any deviation
+Read-only probe script. Output stays in
+artifacts/model-probe/. Required mismatch counts are enforced; any deviation
 exits non-zero.
 """
 

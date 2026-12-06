@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""D-05 read-only reference probe for the real 16x16 TFLite layer.
+"""V2 workload spec read-only reference probe for the real 16x16 TFLite layer.
 
-Self-authored probe script under version control. Outputs stay in
-artifacts/E-20261025-15/; the model binary and license text are not committed.
+Read-only probe script. Outputs stay in
+artifacts/model-probe/; the model binary and license text are not committed.
 Everything in this script fails non-zero if a pinned source hash, quantization
 parameter, or required numerical cross-check disagrees.
 """

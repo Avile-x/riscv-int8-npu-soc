@@ -1,4 +1,4 @@
-"""Tests for the V2-T03-B independent export checker."""
+"""Tests for the model export checker."""
 
 from __future__ import annotations
 

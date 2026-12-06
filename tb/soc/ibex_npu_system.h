@@ -1,4 +1,4 @@
-// V2-T02-B system simulation harness (Verilator), derived from the upstream
+// System simulation harness (Verilator), derived from the upstream
 // ibex_simple_system harness (lowRISC Ibex v2.1.0, Apache-2.0). The RAM
 // hierarchy path and SimCtrl log name follow the tb_ibex_npu_system wrapper.
 //

@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""V2-T04-B real-layer integration gate.
+"""Test the dense layer on Ibex.
 
-Runs the native C contract test, generates firmware data from the accepted
-V2-T03 package/baseline through the host WorkloadSpec validator, builds the
-real Ibex system firmware, and executes normal, timeout-recovery and negative
-variants. Only a complete pass prints LAYER_INTEGRATION_PASS.
+Runs the host C tests, validates the export package and builds the Ibex
+firmware. The simulator checks the normal path, timeout recovery and
+injected result faults.
 
 SPDX-License-Identifier: MIT
 """
@@ -711,7 +710,7 @@ def check_all(build_dir: Path, package_dir: Path) -> None:
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="V2-T04-B layer integration gate (native unit + real Ibex).")
+        description="Run host tests and the Ibex layer integration check.")
     parser.add_argument("--build-root", type=Path, default=DEFAULT_BUILD)
     parser.add_argument("--package-dir", type=Path, default=DEFAULT_PACKAGE)
     parser.add_argument("--phase", choices=("unit", "all"), default="all")

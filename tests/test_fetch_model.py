@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""V2-T03-B tests for scripts/fetch_model.py.
+"""Tests for scripts/fetch_model.py.
 
 Covers the fixed source/URL policy, redirect validation, content-addressed
 cache behaviour, tamper/size rejection, timeouts, tool-missing and the main()

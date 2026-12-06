@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""V2-T03-B deterministic export of the fixed sequential/dense_1 layer.
+"""Deterministic export of the fixed sequential/dense_1 layer.
 
 Consumes only the verified offline cache (fetch_model.py) and emits the
-10-member package of docs/architecture/v2-model-export-spec.md §4.1:
+10-member package described in docs/design.md §7:
 canonical JSON manifests, fixed little-endian binaries and per-file SHA-256.
 The package is local evidence; it is never committed.
 
@@ -1250,7 +1250,7 @@ def _build_manifest(reference, payloads, reference_bytes, license_bytes,
             "final_int8_bit_exact": True,
             "exact_rational_tolerance_lsb": 1,
         },
-        "consumers": ["V2-T03-B", "V2-T04", "human-review"],
+        "consumers": ["layer_integration", "checker"],
     }
     return manifest
 

@@ -1,5 +1,5 @@
 /*
- * V2-T02-B NPU MMIO system test firmware (real Ibex, M-mode bare-metal).
+ * NPU MMIO system test firmware for bare-metal Ibex.
  *
  * Runs the full MMIO protocol against the real system: ID check, multiple
  * tasks with different IDs, staging rewrite before/after COMMIT, busy-commit
@@ -494,7 +494,7 @@ static void run_phase0(void)
          * two separate lhu instructions, which would fault twice (second
          * trap unarmed -> fail 200). One lw makes Ibex's hardware split
          * fault on the first partial request and raise exactly one trap
-         * (mtval wildcarded, v2-mmio-spec.md §9.10). */
+         * (the test ignores mtval). */
         {
             uintptr_t misaddr = NPU_BASE + 0x006u;
             __asm__ volatile ("lw zero, 0(%0)" : : "r"(misaddr) : "memory");

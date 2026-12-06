@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""V2-T05-B cycle-measurement gate.
+"""Measure cycle counts for the software and NPU paths.
 
-Builds six timing firmware variants (software/end-to-end x P16/P4/P1),
-runs three clean boots each, observes the accepted array handshakes through
-the passive TB trace, validates every TimingRecord and only then prints the
-single TIMING_PASS marker.
+Builds firmware for both paths at batch sizes 16, 4 and 1. Each case runs
+three times from a fresh boot. The testbench measures array cycles from
+request and response handshakes.
 
 SPDX-License-Identifier: MIT
 """
@@ -35,7 +34,7 @@ from runner_common import prepare_build_dir, run_and_log
 
 BUILD_ROOT = ROOT / "build"
 DEFAULT_BUILD = BUILD_ROOT / "timing_check"
-DEFAULT_PACKAGE = BUILD_ROOT / "export_e09"
+DEFAULT_PACKAGE = BUILD_ROOT / "export"
 FW_DIR = ROOT / "sw" / "layer_timing"
 LAYER_DIR = ROOT / "sw" / "layer_integration"
 NPU_DIR = ROOT / "sw" / "npu_mmio"
@@ -67,7 +66,7 @@ MARKER_RE = re.compile(r"^TIMING_(BEGIN|END) scenario=(software|end_to_end) "
 INT_RE = re.compile(r"^[0-9]+$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 # Reviewed timing_measure instruction channel, relative to its symbol start.
-# These are fixed policy constants, not re-derived from the ELF under test.
+# Expected values stay independent of the ELF under test.
 MEASURE_CHANNEL = {
     "software": {
         "pre": [(0x0D2, 0xF17D), (0x0D4, 0x03499863),
@@ -86,7 +85,7 @@ MEASURE_CHANNEL = {
                  (0x0E8, None)],
     },
 }
-# Fixed reviewed sampling path contracts, relative to each symbol start.
+# Expected cycle-counter instructions, relative to each symbol start.
 # These include the max-three-attempt retry loop and the decoder checks,
 # two-word writeback and return values; they are not read from the ELF.
 SAMPLING_CONTRACTS = {
@@ -312,7 +311,7 @@ def _disasm_audit(state: check_ibex.DependencyState, elf: Path,
     _require(bool(following), "timing_measure has no following symbol")
     measure_hi = following[0]
     _require("layer_run_software" in measure and "layer_run_npu" in measure,
-             "timing_measure does not call both accepted layer paths")
+             "timing_measure must call both software and NPU layer functions")
     direct_mci: list[int] = []
     for line in measure.splitlines():
         match = re.match(
@@ -1743,13 +1742,13 @@ def check_all(build_dir: Path, package_dir: Path) -> None:
         expected_hash16, "instruction channel", "run_evidence_precall")
     decoder_elf = _build_firmware(
         state, build_dir, data_dir, "software", 16,
-        ("-DTIMING_DECODER_WORK_NEGATIVE",), "_decoderwork")
+        ("-DTIMING_DECODER_WORK_NEGATIVE",), "_decoder_work")
     decoder_disasm = _disasm_audit(
-        state, decoder_elf, build_dir, "software_16_decoderwork")
+        state, decoder_elf, build_dir, "software_16_decoder_work")
     _run_evidence_negative(
         simulator, sys_dir, decoder_elf, decoder_disasm, "software", 16,
         expected_hash16, "sampling path contract",
-        "run_evidence_decoderwork")
+        "run_evidence_decoder_work")
     reset_elf = _build_firmware(
         state, build_dir, data_dir, "end_to_end", 16,
         ("-DTIMING_RESET_NEGATIVE",), "_reset")
@@ -1800,7 +1799,7 @@ def _build_unit(build_dir: Path) -> int:
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="V2-T05-B cycle measurement gate.")
+        description="Measure and check Ibex cycle counts.")
     parser.add_argument("--build-root", type=Path, default=DEFAULT_BUILD)
     parser.add_argument("--package-dir", type=Path, default=DEFAULT_PACKAGE)
     parser.add_argument("--phase", choices=("unit", "all"), default="all")

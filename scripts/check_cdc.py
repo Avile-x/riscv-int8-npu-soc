@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""V3-T03 bridge gate: simulation, four-state, synthesis and mutation checks."""
+"""Simulate and synthesize the CDC bridge and run fault-injection checks."""
 
 from __future__ import annotations
 
@@ -678,7 +678,7 @@ def check_system(build_dir: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Run the V3-T03 bridge and dual-clock system verification gate."
+        description="Check the CDC bridge and dual-clock SoC."
     )
     parser.add_argument(
         "kind",

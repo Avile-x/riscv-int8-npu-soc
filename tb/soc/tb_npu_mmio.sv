@@ -1,4 +1,4 @@
-// V2-T02-B unit-level TB for npu_mmio (v2-mmio-spec.md §13.1).
+// Unit testbench for npu_mmio.
 //
 // Components:
 //   - bus BFM: one request per cycle, variable gaps, continuous streams
@@ -122,7 +122,7 @@ module tb_npu_mmio;
     endtask
 
     // ============================================================
-    // Reference scoreboard (independent model, typed from the spec)
+    // Reference scoreboard for the MMIO state machine
     // ============================================================
     logic [31:0] m_task_id_stage;
     logic [31:0] m_a_stage [0:3];
@@ -138,7 +138,7 @@ module tb_npu_mmio;
     logic [31:0] exp_rdata_q;
     logic [32:0] exp_q [$];   // {err, rdata}
 
-    // --- combinational decode (spec §3.2/§4.1/§5.1) ---
+    // --- combinational decode ---
     logic        m_in_window;
     logic        m_aligned;
     logic        m_full_be;
@@ -253,7 +253,7 @@ module tb_npu_mmio;
                          (m_sel_task_id || (|m_sel_a) || (|m_sel_b));
     end
 
-    // --- model update at each edge (mirrors spec §5-§7, typed here) ---
+    // --- update the reference state on each clock edge ---
     always_ff @(posedge clk_i) begin
         if (!rst_ni_eff) begin
             m_state        <= NPU_MMIO_IDLE;
@@ -431,7 +431,7 @@ module tb_npu_mmio;
     assign result_i.value   = bfm_value;
 
     // ============================================================
-    // Independent producer protocol checker (spec §6.5): catches BFM
+    // Producer protocol checker: catches BFM
     // violations that the MMIO deliberately does not check.
     // ============================================================
     logic        pc_active     = 1'b0;
@@ -485,8 +485,7 @@ module tb_npu_mmio;
 
     // ============================================================
     // Four-state input checking: any unknown on an active input fails.
-    // result_i fields are only required to be known while valid (spec
-    // §6.5: "正常未有效载荷不要求有意义值").
+    // result_i fields must be known while valid.
     // ============================================================
     always_ff @(posedge clk_i) begin
         if ((^rst_ni_eff) === 1'bx)
@@ -725,7 +724,7 @@ module tb_npu_mmio;
         if (err !== 1'b0) fail("beat_value_err");
         if (value !== exp_value) fail("beat_value_data");
         checks = checks + 1;
-        // duplicate reads are non-destructive (§9.6)
+        // duplicate reads are non-destructive
         bus_read(32'h0004_0038, data2, err);
         if (err !== 1'b0) fail("beat_value2_err");
         if (data2 !== value) fail("beat_value2_data");
@@ -870,7 +869,7 @@ module tb_npu_mmio;
         t_check_id();
         t_check_status(32'd0);
 
-        // ---------------- §9.8/§5.3: read-empty and illegal accesses in IDLE
+        // ---------------- read-empty and illegal accesses in IDLE
         t_illegal_read(32'h0004_0030);   // RESULT_ID, no result
         t_illegal_read(32'h0004_0034);   // RESULT_META
         t_illegal_read(32'h0004_0038);   // RESULT_VALUE
@@ -907,7 +906,7 @@ module tb_npu_mmio;
             checks = checks + 1;
         end
 
-        // ---------------- continuous illegal stream (§9.10)
+        // ---------------- continuous illegal stream
         begin
             // Drive 4 back-to-back illegal reads; every response must
             // correspond to the previous cycle's request. Responses start
@@ -943,7 +942,7 @@ module tb_npu_mmio;
             continuous_cases = continuous_cases + 1;
         end
 
-        // ---------------- §9.1/§9.2/§9.3: first full task, delayed
+        // ---------------- first full task, delayed
         // cmd_ready handshake
         for (i = 0; i < 4; i++) begin
             va[i] = 32'hA0B1C2D3 ^ (32'(i) * 32'h0001_0101);
@@ -951,14 +950,14 @@ module tb_npu_mmio;
         end
         t_full_task(32'h1111_1111, {va[3], va[2], va[1], va[0]}, {vb[3], vb[2], vb[1], vb[0]}, 3, 0);
 
-        // ---------------- §9.4-A: pre-commit staging rewrite
+        // ---------------- pre-commit staging rewrite
         bus_write(32'h0004_000C, 32'hAAAA_AAAA);
         bus_write(32'h0004_0010, 32'hBBBB_BBBB);
         bus_write(32'h0004_000C, 32'h2222_2222);   // overwrite before COMMIT
         // snapshot must take 0x22222222
         t_full_task(32'h2222_2222, {va[3], va[2], va[1], va[0]}, {vb[3], vb[2], vb[1], vb[0]}, 0, 0);
 
-        // ---------------- §9.4-B: post-commit staging rewrite
+        // ---------------- post-commit staging rewrite
         begin
             bfm_set_gap(6'd2);
             t_submit(32'h3333_3333, {va[3], va[2], va[1], va[0]}, {vb[3], vb[2], vb[1], vb[0]}, 0);
@@ -986,7 +985,7 @@ module tb_npu_mmio;
             bfm_set_gap(6'd0);
         end
 
-        // ---------------- §9.5: busy COMMIT is rejected
+        // ---------------- busy COMMIT is rejected
         begin
             bfm_set_gap(6'd1);
             t_submit(32'h5555_5555, {va[3], va[2], va[1], va[0]}, {vb[3], vb[2], vb[1], vb[0]}, 0);
@@ -1009,7 +1008,7 @@ module tb_npu_mmio;
             bfm_set_gap(6'd0);
         end
 
-        // ---------------- §9.7: result backpressure
+        // ---------------- result backpressure
         begin
             bfm_set_gap(6'd0);
             t_submit(32'h6666_6666, {va[3], va[2], va[1], va[0]}, {vb[3], vb[2], vb[1], vb[0]}, 0);
@@ -1042,7 +1041,7 @@ module tb_npu_mmio;
             t_check_status(32'd0);
         end
 
-        // ---------------- §9.8: read-empty while COMPUTE has no beat,
+        // ---------------- read-empty while COMPUTE has no beat,
         // illegal ACK, then normal resume
         begin
             bfm_set_gap(6'd8);
@@ -1065,7 +1064,7 @@ module tb_npu_mmio;
             bfm_set_gap(6'd0);
         end
 
-        // ---------------- §9.9-A: reset at the COMMIT edge
+        // ---------------- reset at the COMMIT edge
         begin
             bus_write(32'h0004_000C, 32'h8888_8888);
             // COMMIT issued while rst_ni drops on the same edge
@@ -1095,7 +1094,7 @@ module tb_npu_mmio;
             reset_cases = reset_cases + 1;
         end
 
-        // ---------------- §9.9-B: reset during COMPUTE
+        // ---------------- reset during COMPUTE
         begin
             bfm_set_gap(6'd1);
             t_submit(32'h9999_9999, {va[3], va[2], va[1], va[0]}, {vb[3], vb[2], vb[1], vb[0]}, 0);
@@ -1122,7 +1121,7 @@ module tb_npu_mmio;
             bfm_set_gap(6'd0);
         end
 
-        // ---------------- §9.9-C: reset while a beat is held (RESULT)
+        // ---------------- reset while a beat is held (RESULT)
         begin
             t_submit(32'hBBBB_BBBB, {va[3], va[2], va[1], va[0]}, {vb[3], vb[2], vb[1], vb[0]}, 0);
             // wait until the first beat is held

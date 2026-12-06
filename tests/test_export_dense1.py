@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""V2-T03-B tests for scripts/export_dense1.py.
+"""Tests for scripts/export_dense1.py.
 
 Covers the rounding/saturation directed boundaries, canonical JSON rules,
 shortest round-trip decimals, multiplier paths, the fixed layer extraction,
 generate_reference construction/return-instance observation, the reference
 schema, the 10-member package and determinism. Model-dependent tests use the
-locally acquired E-20261025-15 evidence model and skip when it is absent.
+locally acquired model-probe evidence model and skip when it is absent.
 """
 
 from __future__ import annotations
@@ -75,11 +75,11 @@ from export_dense1 import (
     quantize_real,
 )
 
-MODEL_PATH = ROOT / "artifacts" / "E-20261025-15" / "hello_world_int8.tflite"
-LICENSE_PATH = ROOT / "artifacts" / "E-20261025-15" / "LICENSE"
+MODEL_PATH = ROOT / "artifacts" / "model-probe" / "hello_world_int8.tflite"
+LICENSE_PATH = ROOT / "artifacts" / "model-probe" / "LICENSE"
 MODEL_AVAILABLE = MODEL_PATH.is_file() and LICENSE_PATH.is_file()
 SKIP_MODEL = unittest.skipUnless(
-    MODEL_AVAILABLE, "local E-20261025-15 model/license evidence absent"
+    MODEL_AVAILABLE, "local model-probe model/license evidence absent"
 )
 
 HEX32 = re.compile(r"^[0-9a-f]{8}$")
@@ -697,7 +697,7 @@ class PackageTests(unittest.TestCase):
         )
         self.assertEqual(
             manifest["consumers"],
-            ["V2-T03-B", "V2-T04", "human-review"],
+            ["layer_integration", "checker"],
         )
         self.assertEqual(manifest["generator"]["commit"], GENERATOR_COMMIT)
         self.assertEqual(

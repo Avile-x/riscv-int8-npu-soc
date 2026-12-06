@@ -1,16 +1,15 @@
 /*
- * V2-T04-B layer integration startup (derived from the accepted V2-T02
- * MMIO startup).
+ * Layer integration startup based on the MMIO startup.
  *
  * Structure follows the verified lowRISC Ibex v2.1.0
  * examples/sw/simple_system/common/crt0.S (Apache-2.0): zero the register
- * file, set sp, clear .bss, call main. On top of the V2-T01 baseline this
+ * file, set sp, clear .bss, call main. On top of the baseline this
  * adds the expected-exception trap entry: mscratch holds the trap stack
  * pointer, trap_entry saves/restores the full context and delegates
  * mcause/mtval/mepc handling (and mepc advancement) to trap_c_handler().
  * mtvec is programmed to trap_entry (direct mode) in reset_handler.
  *
- * Trap stack contract (V2-T02-B rework):
+ * Trap stack:
  *   - trap_stack_guard_bottom / trap_stack_bottom / trap_stack_top /
  *     trap_stack_guard_top are 16-byte aligned.
  *   - The usable region is TRAP_FRAME_BYTES (the register frame) plus
@@ -339,7 +338,7 @@ bss_done:
 /*
  * Dedicated trap stack in .bss. The 16-byte guards sit outside the usable
  * region: the low guard catches C-stack underflow, the high guard catches
- * writes at/above trap_stack_top (the pre-rework failure mode). The region
+ * writes at/above trap_stack_top. The region
  * is 2048 bytes: 128-byte frame + 1920 bytes of C call stack.
  */
 .section .bss

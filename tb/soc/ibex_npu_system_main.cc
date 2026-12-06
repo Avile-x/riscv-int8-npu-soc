@@ -1,7 +1,7 @@
-// V2-T02-B system simulation main (Verilator), derived from the upstream
+// System simulation main (Verilator), derived from the upstream
 // ibex_simple_system main (lowRISC Ibex v2.1.0, Apache-2.0).
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 #include "ibex_npu_system.h"
 

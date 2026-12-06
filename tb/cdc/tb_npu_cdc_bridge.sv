@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // Behavioral array model for bridge verification only. It implements the
-// accepted req/rsp handshake and returns 16 INT32 results after 24 cycles.
+// req/rsp handshake and returns 16 INT32 results after 24 cycles.
 module tb_array_model (
     input  logic        clk,
     input  logic        rst_n,

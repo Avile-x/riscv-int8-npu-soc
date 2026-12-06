@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Shared pins and checks for the D-05 read-only model probes.
+"""Shared pins and checks for the V2 workload spec read-only model probes.
 
 The probe scripts live in version control; their JSON/log outputs stay under
-artifacts/E-20261025-15/. The model binary and license text are not committed.
+artifacts/model-probe/. The model binary and license text are not committed.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_ARTIFACT_DIR = ROOT / "artifacts" / "E-20261025-15"
+DEFAULT_ARTIFACT_DIR = ROOT / "artifacts" / "model-probe"
 
 SOURCE_REPO = "tensorflow/tflite-micro"
 SOURCE_COMMIT = "18aec279a0f35af82e4543feae00e1c87a75c8bf"
@@ -145,7 +145,7 @@ def check_environment(packages: tuple[str, ...]) -> dict[str, str]:
         except importlib.metadata.PackageNotFoundError as exc:
             raise ProbeFailure(
                 f"required package missing: {package} (see "
-                "artifacts/E-20261025-15/README.md)"
+                "artifacts/model-probe/README.md)"
             ) from exc
         expected = PACKAGE_VERSIONS[package]
         if version != expected:

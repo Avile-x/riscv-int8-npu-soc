@@ -23,6 +23,15 @@ V1_RUNNER = ROOT / "scripts" / "check_v1.py"
 RUNNER_COMMON = ROOT / "scripts" / "runner_common.py"
 
 
+def _patch(text: str, old: str, new: str, what: str) -> str:
+    """Replace exactly once; fail loudly if the anchor is gone or ambiguous."""
+    occurrences = text.count(old)
+    if occurrences != 1:
+        raise RuntimeError(
+            f"negative-control anchor for {what!r} matched {occurrences} times"
+        )
+    return text.replace(old, new)
+
 def _copy_runner_common(root: Path) -> None:
     shutil.copy2(RUNNER_COMMON, root / "scripts" / "runner_common.py")
 
@@ -667,9 +676,11 @@ def _make_v1_root(
             "import sys\n\nsys.exit(2)\n", encoding="utf-8"
         )
         text = runner_copy.read_text(encoding="utf-8")
-        text = text.replace(
-            '("python3", "-m", "unittest", "discover", "-s", "tests", "-v"),',
+        text = _patch(
+            text,
+            '(sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"),',
             '(sys.executable, "scripts/fake_regression_timeout.py"),',
+            "unittest regression command",
         )
         runner_copy.write_text(text, encoding="utf-8")
     for relative in (

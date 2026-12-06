@@ -1,10 +1,8 @@
 /*
- * V2-T03-B workload and export contracts.
+ * Workload dimensions and export metadata.
  *
- * WorkloadSpec, constants, views and enums are the accepted D-05 interface
- * (docs/architecture/v2-workload-spec.md §6); validate_workload_spec covers
- * rules 1-12. ModelExportManifest mirrors the field contract of
- * docs/architecture/v2-model-export-spec.md §4.4.
+ * WorkloadSpec describes the quantized layer inputs and tiling.
+ * ModelExportManifest describes the files and metadata in the export package.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -99,13 +97,12 @@ struct WorkloadSpec {
     uint32_t padded_rows;             // m_tiles*4 - batch
     uint32_t quantized_multiplier;    // recomputed from scales; 1561796795
     int32_t quantized_shift;          // recomputed from scales; -6
-    uint64_t int32_acc_bound;         // D-05 §5.5
+    uint64_t int32_acc_bound;         // Conservative bound after bias
     uint64_t int32_headroom;          // INT32_MAX - int32_acc_bound
 };
 
-// Returns true when all D-05 §6 rules 1-12 hold. On failure returns false and
-// workload_spec_last_error() names the first failing rule; on success the
-// error string is "ok".
+// Returns true for a valid workload. On failure workload_spec_last_error()
+// names the first failed check. On success it returns "ok".
 bool validate_workload_spec(const WorkloadSpec& spec);
 const char* workload_spec_last_error();
 
@@ -140,7 +137,7 @@ struct ManifestTensor {
     std::array<uint8_t, kSha256Bytes> sha256;
 };
 
-// Field contract of docs/architecture/v2-model-export-spec.md §4.4. Strings
+// Export manifest fields. Strings
 // and hashes are stored by reference/fixed array; this structure is a
 // compile-time contract, not a JSON parser.
 struct ModelExportManifest {

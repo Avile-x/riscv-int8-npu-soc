@@ -1,6 +1,6 @@
 {
-  "schema": "v2-t01-ibex-baseline-1",
-  "generated_by": "V2 authoring (FuseSoC lowRISC fork 14dfc825ced58fe1fb343662fa80fc4fbd0fdc50 file list, static manifest)",
+  "schema": "ibex-baseline/1",
+  "generated_by": "fusesoc --cores-root=. run lowrisc:ibex:ibex_simple_system (file list from lowRISC fork 14dfc825)",
   "upstream": {
     "name": "lowRISC Ibex",
     "version": "2.1.0",

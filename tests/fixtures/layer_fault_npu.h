@@ -1,9 +1,9 @@
 /*
- * Test-only npu_read_result wrapper for V2-T04-B beat fault injection.
+ * Test-only npu_read_result wrapper for injecting faults into result beats.
  *
  * Included by layer.c only for the LAYER_FAULT_NPU_READ build. The wrapper
- * calls the accepted driver, then corrupts exactly one returned beat so the
- * real layer_run_npu call chain must detect and stop on it.
+ * calls the regular driver and corrupts one returned beat to check that
+ * layer_run_npu reports the error.
  *
  * SPDX-License-Identifier: MIT
  */

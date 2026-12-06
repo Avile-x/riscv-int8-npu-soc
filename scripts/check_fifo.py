@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""V3-T02 asynchronous FIFO build and boundary verification entry."""
+"""asynchronous FIFO build and boundary verification entry."""
 
 from __future__ import annotations
 
@@ -481,7 +481,7 @@ def check_mutations() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Run the V3-T02 asynchronous FIFO simulation, four-state, or synthesis check."
+        description="Run the asynchronous FIFO simulation, four-state, or synthesis check."
     )
     parser.add_argument(
         "kind", choices=("sim", "sim4", "synth", "mutations", "all")

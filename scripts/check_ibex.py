@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""V2-T01 Ibex bare-metal baseline: dependency lock, build and execution gate."""
+"""Build and run the Ibex bare-metal self-test."""
 
 from __future__ import annotations
 
@@ -107,7 +107,7 @@ def _load_lock(lock_path: Path) -> dict:
         lock = json.loads(lock_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise IbexGateFailure(f"cannot parse dependency lock {lock_path}: {exc}") from exc
-    if lock.get("schema") != "v2-t01-ibex-baseline-1":
+    if lock.get("schema") != "ibex-baseline/1":
         raise IbexGateFailure(
             f"unexpected lock schema {lock.get('schema')!r}"
         )

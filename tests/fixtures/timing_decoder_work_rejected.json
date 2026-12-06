@@ -41,7 +41,7 @@
     "sampling_contract_error": "timing_read_mcycle64 sampling path contract mismatch",
     "start_read_pc": 1053152
   },
-  "fixture_note": "Real decoderwork ELF sample replicated to the 3-sample schema; rejected by sampling path contract.",
+  "fixture_note": "Real decoder_work ELF sample replicated to the 3-sample schema; rejected by sampling path contract.",
   "inclusion": 399,
   "jobs": 64,
   "max_cycles": 172909,
@@ -376,14 +376,14 @@
         }
       ],
       "scenario": "software",
-      "session": "run_evidence_decoderwork_0",
+      "session": "run_evidence_decoder_work_0",
       "start_read_cycle": 14457,
       "trace": {
         "array_done_count": 0,
         "command_count": 0,
         "inhibit_events": 2,
         "reset_events": 0,
-        "session": "run_evidence_decoderwork_0",
+        "session": "run_evidence_decoder_work_0",
         "tb_elapsed": 213022,
         "trap_events": 0
       },
@@ -2752,14 +2752,14 @@
         }
       ],
       "scenario": "software",
-      "session": "run_evidence_decoderwork_1",
+      "session": "run_evidence_decoder_work_1",
       "start_read_cycle": 14457,
       "trace": {
         "array_done_count": 0,
         "command_count": 0,
         "inhibit_events": 2,
         "reset_events": 0,
-        "session": "run_evidence_decoderwork_1",
+        "session": "run_evidence_decoder_work_1",
         "tb_elapsed": 213022,
         "trap_events": 0
       },
@@ -5128,14 +5128,14 @@
         }
       ],
       "scenario": "software",
-      "session": "run_evidence_decoderwork_2",
+      "session": "run_evidence_decoder_work_2",
       "start_read_cycle": 14457,
       "trace": {
         "array_done_count": 0,
         "command_count": 0,
         "inhibit_events": 2,
         "reset_events": 0,
-        "session": "run_evidence_decoderwork_2",
+        "session": "run_evidence_decoder_work_2",
         "tb_elapsed": 213022,
         "trap_events": 0
       },
@@ -7180,16 +7180,16 @@
   "scenario": "software",
   "schema": "v2-timing/1",
   "sessions": [
-    "run_evidence_decoderwork_0",
-    "run_evidence_decoderwork_1",
-    "run_evidence_decoderwork_2"
+    "run_evidence_decoder_work_0",
+    "run_evidence_decoder_work_1",
+    "run_evidence_decoder_work_2"
   ],
   "source": "mcycle",
   "status": "PASS",
   "unit": "cycles",
   "valid": 256,
   "version": {
-    "baseline_id": "v2-t03-payload-baseline/1",
+    "baseline_id": "payload-baseline/1",
     "config": "P16/P4/P1;TIMING_SCHEMA_VERSION=1;RV32IMC;Verilator5.032",
     "config_sha256": "c3296602a21fdbe6e974eb97158734810bee7c1504114b033855d8e95af67d6b",
     "image_sha256": "359fa403688ced48eb0ca4747f8eb2b945b9cc52b43e7e99181100d8d5580649",

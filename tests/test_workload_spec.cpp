@@ -1,8 +1,8 @@
 /*
- * V2-T03-B unit tests for sw/model_export/workload_spec.
+ * Unit tests for sw/model_export/workload_spec.
  *
- * Exercises D-05 §6 rules 1-12 with a synthetic spec, SHA-256 known
- * vectors, rounding/multiplier negatives and a guard-page padding test
+ * Covers workload validation, SHA-256 test vectors, incorrect rounding or
+ * multiplier values, and a guard-page padding test
  * that fails if load_activation_code() reads past the real rows.
  *
  * SPDX-License-Identifier: MIT

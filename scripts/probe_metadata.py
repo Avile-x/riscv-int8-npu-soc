@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""D-05 read-only flatbuffer metadata probe for the pinned TFLite model.
+"""V2 workload spec read-only flatbuffer metadata probe for the pinned TFLite model.
 
-Self-authored probe script under version control. Outputs stay in
-artifacts/E-20261025-15/; the model binary and license text are not committed.
+Read-only probe script. Outputs stay in
+artifacts/model-probe/; the model binary and license text are not committed.
 Pinned hashes and layer parameters are enforced; mismatches exit non-zero.
 """
 

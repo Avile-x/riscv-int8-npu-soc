@@ -1,8 +1,8 @@
 /*
- * V2-T02-B NPU MMIO driver (v2-mmio-spec.md §10).
+ * Single-clock NPU MMIO driver.
  *
  * Header-only, M-mode bare-metal. Only 32-bit volatile word accesses to the
- * NPU window; the mandatory fence sequences of §10.6 must appear in the
+ * NPU window; the MMIO fence sequences must appear in the
  * final ELF (verified by check_mmio.py via objdump).
  *
  * SPDX-License-Identifier: MIT
@@ -66,7 +66,7 @@ static inline void npu_fence(void) {
     __asm__ volatile ("fence iorw, iorw" ::: "memory");
 }
 
-/* Reserved audit entries: check_mmio.py verifies the §10.6 fence sequences
+/* Reserved audit entries: check_mmio.py verifies the MMIO fence sequences
  * on every reachable control-flow path of the final ELF. Keep these three
  * bodies out-of-line and uncloned so the audited symbols are exactly the
  * code the firmware executes. */

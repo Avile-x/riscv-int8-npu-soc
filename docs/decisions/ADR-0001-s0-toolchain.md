@@ -1,13 +1,11 @@
 # ADR-0001：S0 工具链选择
 
 - 日期：2026-10-27
-- 状态：已采纳，待 S0 验证
+- 状态：已采纳，S0 已验证
 
 ## 背景
 
-S0 需要建立可重复运行的 RTL 仿真、综合与回归流程。当前开发主机为 Windows，已配置 WSL2 Ubuntu；本地工具探测结果记录在 [tool_versions.txt](../../env/tool_versions.txt)。
-
-主要选择是将仿真与综合集中在 WSL，或以 Windows 现有仿真器为主，再单独配置综合工具。
+开发机是 Windows，已有 WSL2 Ubuntu。S0 用一个 8 位计数器验证仿真、综合和脚本退出码。
 
 ## 备选方案
 
@@ -18,21 +16,25 @@ S0 需要建立可重复运行的 RTL 仿真、综合与回归流程。当前开
 
 ## 决策
 
-采用 WSL 作为主要执行环境：
+在 WSL 中运行构建和回归，主仿真与综合共用一套 shell 环境。
 
 - 系统：WSL2 Ubuntu 26.04.1 LTS，x86_64，bash。
 - 主仿真器：Verilator 5.032。
 - 综合工具：Yosys 0.52。
 - 脚本解释器：Python 3.14.4，统一使用 `python3` 命令。
-- 四态仿真：计划调用 Windows 侧 Icarus Verilog 14.0，跨环境路径通过 `wslpath` 转换。
+- 四态仿真使用 Windows 上的 Icarus Verilog 14.0，脚本用 `wslpath` 转换路径。
 - FPGA 厂商工具在 V4 阶段按板卡选择。
 
-上述版本来自本地环境记录，尚未完成 S0 回归验证。
+[完整工具版本](../../env/tool_versions.txt)
 
 ## 影响与验证
 
-主回归入口在 WSL 执行。调用 Windows 四态仿真器时，需要处理路径转换，并正确传递失败退出码；这部分互操作也属于 S0 验收范围。
+S0 已跑过普通仿真、X/Z 注入、错误期望值和综合。从仓库根目录运行以下命令。
 
-S0 将分别验证普通仿真、X/Z 注入失败、自检失败、综合与干净重建。通过后补充具体命令和日志；更新工具版本时同步更新环境记录。
+```bash
+python3 scripts/check_smoke.py sim
+python3 scripts/check_smoke.py sim4
+python3 scripts/check_smoke.py synth
+```
 
-脚本应相对仓库根目录定位文件，不依赖个人机器上的固定路径。环境记录中的绝对路径仅用于追溯最初的工具探测环境。
+Windows 版 Icarus 的安装位置可通过 `FOUR_STATE_IVERILOG` 指定。

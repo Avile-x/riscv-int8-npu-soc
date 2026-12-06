@@ -1,6 +1,6 @@
 /*
- * V2-T05-B firmware: one clean boot, one scenario/batch timing sample.
- * The accepted layer.c implementation is called unchanged.
+ * The firmware measures one scenario and batch per boot.
+ * The measurements use the same layer functions as the integration test.
  *
  * SPDX-License-Identifier: MIT
  */

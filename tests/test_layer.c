@@ -1,5 +1,5 @@
 /*
- * V2-T04-B native C tests for the layer contract and software path.
+ * Host tests for the layer interface and software implementation.
  *
  * Compiled on the host with gcc; the NPU path is exercised on real Ibex by
  * scripts/check_layer.py. The reference outputs used here are computed from

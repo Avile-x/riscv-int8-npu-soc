@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""V2-T04-B tests for scripts/gen_layer_data.py (host data generator)."""
+"""Tests for scripts/gen_layer_data.py (host data generator)."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ if str(SCRIPTS) not in sys.path:
 import check_export as ce
 import gen_layer_data as gen
 
-PACKAGE = ROOT / "build" / "export_e09"
+PACKAGE = ROOT / "build" / "export"
 PACKAGE_AVAILABLE = (PACKAGE / "dense_1_manifest.json").is_file()
 
 
@@ -70,7 +70,7 @@ def _mutated_package(source: Path, target: Path) -> None:
 
 class BaselineTests(unittest.TestCase):
     def test_baseline_constants(self) -> None:
-        self.assertEqual(gen.BASELINE_ID, "v2-t03-payload-baseline/1")
+        self.assertEqual(gen.BASELINE_ID, "payload-baseline/1")
         self.assertEqual(len(gen.BASELINE_PAYLOADS), 8)
         self.assertEqual(gen.BASELINE_PAYLOADS["dense_1_weights.bin"][0], 256)
         self.assertEqual(
@@ -80,7 +80,7 @@ class BaselineTests(unittest.TestCase):
             gen.BASELINE_PAYLOADS["dense_1_reference.json"][0], 11229)
 
 
-@unittest.skipUnless(PACKAGE_AVAILABLE, "accepted export package is missing")
+@unittest.skipUnless(PACKAGE_AVAILABLE, "model export package is missing")
 class GeneratorTests(unittest.TestCase):
     def test_generate_data_and_provenance(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -109,7 +109,7 @@ class GeneratorTests(unittest.TestCase):
             package = temp / "package"
             _mutated_package(PACKAGE, package)
             # The package is internally self-consistent after the row swap;
-            # only the accepted payload baseline can reject it.
+            # the pinned payload hashes still catch the change.
             ce.verify_package(package)
             out = temp / "data"
             with mock.patch.object(

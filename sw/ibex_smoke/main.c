@@ -1,5 +1,5 @@
 /*
- * V2-T01 Ibex bare-metal smoke firmware.
+ * Ibex bare-metal smoke firmware.
  *
  * Runs deterministic arithmetic, .data/.bss, stack and full-RAM probes on the
  * pinned Ibex simple-system simulation.  Only a real CPU execution can produce

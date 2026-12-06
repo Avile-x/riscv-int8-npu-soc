@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Negative-path tests for the V2-T01 Ibex baseline gate.
+"""Failure-path tests for check_ibex.py.
 
 These tests replace the Verilator-built simulator with a small executable
-script so the gate's acceptance/rejection logic is exercised without a
-multi-minute RTL build. The real simulator is only accepted in
-``scripts/check_ibex.py all``; nothing here proves CPU behaviour.
+script to exercise error handling without building the RTL. The full Ibex
+simulation runs through ``scripts/check_ibex.py all``.
 """
 
 from __future__ import annotations

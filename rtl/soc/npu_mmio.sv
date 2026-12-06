@@ -55,8 +55,8 @@ module npu_mmio (
 
     // Packed-vector mirrors of npu_result_t. Yosys 0.52 cannot elaborate
     // struct member selects, so every field access goes through constant
-    // slices of these mirrors. The layout is locked by the frozen
-    // npu_result_t definition in npu_types.sv (MSB..LSB):
+    // slices of these mirrors. Keep the bit ranges in sync with npu_result_t
+    // in npu_types.sv (MSB to LSB):
     //   {task_id[31:0], index[3:0], last, value[31:0]}
     localparam int unsigned RES_TASK_ID_HI = 68;
     localparam int unsigned RES_TASK_ID_LO = 37;

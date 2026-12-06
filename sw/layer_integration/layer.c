@@ -1,9 +1,9 @@
 /*
- * V2-T04-B layer integration: Ibex software path and MMIO NPU path.
+ * Layer integration: Ibex software path and MMIO NPU path.
  *
  * The two paths consume the same LayerInput, write independent output
- * buffers, and never read the export reference data. The firmware validates
- * the frozen D-05 parameters and performs the accepted integer postprocess.
+ * buffers. Both use the same integer post-processing for zero-point
+ * correction, bias, ReLU and requantization.
  *
  * SPDX-License-Identifier: MIT
  */

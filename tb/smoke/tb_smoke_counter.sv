@@ -63,7 +63,7 @@ module tb_smoke_counter;
         checks   = 0;
         state    = TEST_RESET;
 
-        // 四态检查器自检：故意把 DUT 输出强制为 X/Z，确认 !== 真的判败。
+        // 四态检查器自检：故意把 DUT 输出强制为 X/Z，确认 !== 真的判定失败。
         // 二态工具不支持 force-Z，因此仅在 Icarus 四态路径编译。
 `ifndef VERILATOR
         if ($test$plusargs("inject_x")) begin

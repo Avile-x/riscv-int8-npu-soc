@@ -1,5 +1,5 @@
 /*
- * V2-T01 Ibex bare-metal smoke linker script.
+ * Ibex bare-metal smoke linker script.
  *
  * Memory map and section order follow lowRISC Ibex v2.1.0
  * examples/sw/simple_system/common/link.ld (Apache-2.0), which is the verified

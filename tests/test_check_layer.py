@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""V2-T04-B tests for scripts/check_layer.py marker and isolation contracts."""
+"""Tests for log parsing and build directory isolation in check_layer.py."""
 
 from __future__ import annotations
 
@@ -87,7 +87,7 @@ class ContractTests(unittest.TestCase):
     def test_software_path_has_no_npu_calls(self) -> None:
         cl._check_software_isolation()
 
-    @unittest.skipUnless(PACKAGE_AVAILABLE, "accepted export package is missing")
+    @unittest.skipUnless(PACKAGE_AVAILABLE, "model export package is missing")
     def test_baseline_reject_prevents_build_and_simulation(self) -> None:
         build_dir = ROOT / "build" / "layer_negative_gate_test"
         if build_dir.exists():
@@ -167,7 +167,7 @@ class TransactionMonitorTests(unittest.TestCase):
                 [line.replace("valid=0", "valid=1")],
                 120, "bad_id", (1, 5, 0, 9856))
 
-    @unittest.skipUnless(PACKAGE_AVAILABLE, "accepted export package is missing")
+    @unittest.skipUnless(PACKAGE_AVAILABLE, "model export package is missing")
     def test_exact_stream_accepted_and_mutated_ack_rejected(self) -> None:
         commands, beats = cl._expected_stream(PACKAGE)
         lines: list[str] = []

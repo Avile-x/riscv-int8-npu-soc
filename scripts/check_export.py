@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""V2-T03-B independent export checker and complete gate.
+"""Check that the dense-layer export can be reproduced.
 
-Rebuilds the export package twice from the verified offline cache, compares
-the bytes, validates the manifest/reference schema and numerical semantics
-independently, observes the real Interpreter construction, runs the directed
-rounding/saturation checks and compiles/executes the C++ WorkloadSpec
-interface. Only a complete pass prints the single EXPORT_PASS marker.
+Rebuilds the package twice from the offline cache and compares the files.
+Checks the manifest, LiteRT interpreter options, rounding and saturation.
+Runs the C++ WorkloadSpec validator against the export.
 """
 
 from __future__ import annotations
@@ -792,7 +790,7 @@ def _check_manifest_shape(manifest: dict[str, Any]) -> None:
 
     consumers = manifest["consumers"]
     _require(_is_list(consumers)
-             and consumers == ["V2-T03-B", "V2-T04", "human-review"],
+             and consumers == ["layer_integration", "checker"],
              "CONSUMER_REJECT", "consumers")
 
 
@@ -2129,7 +2127,7 @@ int main(int argc, char** argv) {
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Independent V2-T03-B export gate. Rebuilds twice from the "
+            "Verify the model export package. Rebuilds twice from the "
             "verified offline cache, validates the package, observes the "
             "Interpreter construction and runs the C++ WorkloadSpec checks."
         )

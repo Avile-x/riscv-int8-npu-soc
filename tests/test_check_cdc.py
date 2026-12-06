@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the V3-T03 bridge gate log parser."""
+"""Unit tests for the CDC bridge log parser."""
 
 from __future__ import annotations
 

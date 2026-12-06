@@ -1,4 +1,4 @@
-# V2-T01 Ibex bare-metal smoke startup.
+# Ibex bare-metal smoke startup.
 #
 # Structure follows the verified lowRISC Ibex v2.1.0
 # examples/sw/simple_system/common/crt0.S (Apache-2.0): zero the register

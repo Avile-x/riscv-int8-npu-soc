@@ -1,9 +1,9 @@
-// V2-T02-B system-level TB wrapper: instantiates ibex_npu_system unchanged
+// System testbench wrapper: instantiates ibex_npu_system unchanged
 // (upstream C++ drives IO_CLK/IO_RST_N through VerilatorSimCtrl) and adds
 // independent bus-protocol and timing observations:
 //   - every device response arrives exactly one cycle after its request
 //   - the first result beat is accepted no earlier than 26 cycles after a
-//     legal COMMIT request (v2-mmio-spec.md §9.1)
+//     legal COMMIT request
 // Reset/fault injection itself lives in ibex_npu_system (`ifndef SYNTHESIS`,
 // plusarg- and marker-driven). The wrapper observes normal runs; its explicit
 // +npu_assert_negative mode alone forces a PE protocol fault.
@@ -163,7 +163,7 @@ module tb_ibex_npu_system (
     end
 
     // Upstream bus contract: device_rvalid must equal the request delayed by
-    // exactly one cycle (v2-mmio-spec.md §2.1). Skipped while any (possibly
+    // exactly one cycle. Skipped while any (possibly
     // injected) reset is active.
     always_ff @(posedge IO_CLK) begin
         if (u_sys.rst_sys_n_eff) begin
@@ -190,10 +190,8 @@ module tb_ibex_npu_system (
                 (u_sys.device_addr[NpuIndex] == 32'h00040008) &&
                 (u_sys.device_wdata[NpuIndex] == 32'h00000001) &&
                 (u_sys.u_npu_mmio.state == 2'd0)) begin
-                // Count in the spec's C0+k notation (v2-mmio-spec.md
-                // §9.1): the COMMIT edge ends C0, so the counter starts
-                // at 1 to read k at the edge ending C0+k. The spec-
-                // compliant first accept edge ends C0+26 (cycles=26).
+                // Start at 1 after COMMIT. The first beat can be accepted
+                // 26 cycles after the COMMIT edge.
                 commit_seen  <= 1'b1;
                 since_commit <= 8'd1;
             end else if (commit_seen && (since_commit != 8'hFF)) begin
@@ -213,8 +211,8 @@ module tb_ibex_npu_system (
 `endif
 
 `ifndef SYNTHESIS
-    // Optional V2-T05-B timing trace. This monitor is passive: it samples
-    // the accepted array handshakes and a free-running clk_sys cycle count
+    // Optional cycle trace. This monitor is passive: it samples
+    // array handshakes and a free-running clk_sys cycle count
     // at posedge IO_CLK. cycle is the value before the edge increment, so
     // end_cycle - start_cycle is the number of elapsed cycles.
     integer timing_fd;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""V2-T05-B tests for timing records, TB pairing and strict validation."""
+"""Tests for timing records, TB pairing and strict validation."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def _version() -> dict[str, str]:
         "simulator_sha256": zero,
         "manifest_sha256": zero,
         "input_sha256": zero,
-        "baseline_id": "v2-t03-payload-baseline/1",
+        "baseline_id": "payload-baseline/1",
         "lock_sha256": zero,
         "source_commit": "1" * 40,
         "config": "P16/P4/P1;TIMING_SCHEMA_VERSION=1;RV32IMC;Verilator5.032",
@@ -287,9 +287,9 @@ class RecordValidatorTests(unittest.TestCase):
         with self.assertRaises(ct.TimingFailure):
             ct._validate_record(record, _version(), 0x12345678)
 
-    def test_record_schema_rejects_real_decoderwork_record(self) -> None:
+    def test_record_schema_rejects_real_decoder_work_record(self) -> None:
         path = Path(__file__).resolve().parent / "fixtures" / \
-            "timing_decoderwork_rejected.json"
+            "timing_decoder_work_rejected.json"
         self.assertTrue(path.is_file(), f"missing fixture: {path}")
         record = json.loads(path.read_text(encoding="utf-8"))
         with self.assertRaises(ct.TimingFailure) as caught:

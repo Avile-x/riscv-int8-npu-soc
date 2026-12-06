@@ -1,9 +1,8 @@
 /*
- * V2-T05-B timing measurement (M-mode bare-metal).
+ * Cycle measurement (M-mode bare-metal).
  *
- * The lower-level helpers are deliberately small so the accepted layer.c
- * implementation is called unchanged. Array compute timing is observed by
- * the test-side TB; this header only records software/end-to-end samples.
+ * Firmware records software and end-to-end samples around calls to layer.c.
+ * The testbench measures array compute time separately.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -65,7 +64,7 @@ typedef struct {
 
 extern volatile uint32_t timing_trap_seen;
 
-/* TODO-filled in the accepted spec; implementation lives in timing.c. */
+/* Expected inclusion flags per scenario; implementation lives in timing.c. */
 uint32_t timing_expected_inclusion(uint32_t scenario);
 int timing_decode_mcycle_triplet(uint32_t h0, uint32_t lo, uint32_t h1,
                                  uint64_t *value);

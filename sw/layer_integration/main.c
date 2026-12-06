@@ -1,5 +1,5 @@
 /*
- * V2-T04-B layer integration system test firmware (real Ibex, M-mode).
+ * Layer integration test firmware for Ibex in M-mode.
  *
  * Runs P=16, P=4 and P=1 through both the pure-software path and the MMIO
  * NPU path, compares both against the generated export reference, and checks

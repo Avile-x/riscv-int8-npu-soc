@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""V2-T03-B fixed-source model fetcher (D-08 local scope).
+"""Download and verify the pinned TFLite model and license.
 
-Only ``--fetch`` may use the network. Every byte is verified against the
-fixed size and SHA-256 from D-05 before it is moved into the content-addressed
-cache; existing cache files are never overwritten or silently repaired.
+Only ``--fetch`` may use the network. The model and license must match the expected sizes and SHA-256 digests
+before entering the cache. Existing cache files are left in place.
 
 Exit codes: 0 success, 1 integrity/redirect failure, 2 timeout, 3 tool or
 offline-cache/environment failure.
@@ -379,7 +378,7 @@ def fetch_artifact(
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Verify (default) or explicitly fetch the fixed D-05 model and "
+            "Verify (default) or explicitly fetch the fixed V2 workload spec model and "
             "license into build/model_cache. Only --fetch uses the network."
         )
     )
@@ -397,7 +396,7 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--curl",
         default="curl",
-        help="curl executable (Windows curl.exe is accepted from WSL)",
+        help="curl executable (including Windows curl.exe under WSL)",
     )
     parser.add_argument(
         "--cache-root",

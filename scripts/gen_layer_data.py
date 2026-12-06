@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""V2-T04-B host data generator.
+"""Host data generator.
 
-Verifies the V2-T03 export package, binds its eight payloads to the accepted
-v2-t03-payload-baseline/1 hashes, runs the accepted C++ WorkloadSpec
-validator, and only then writes deterministic read-only firmware data.
+Checks package contents against the pinned hashes and runs the host
+WorkloadSpec validator before writing read-only firmware data.
 
 SPDX-License-Identifier: MIT
 """
@@ -40,7 +39,7 @@ except ModuleNotFoundError as exc:
     np = None
     ce = None
 
-BASELINE_ID = "v2-t03-payload-baseline/1"
+BASELINE_ID = "payload-baseline/1"
 BASELINE_PAYLOADS: dict[str, tuple[int, str]] = {
     "LICENSE.tflite-micro": (
         11358,
@@ -290,7 +289,7 @@ def _build_outputs(manifest: dict[str, Any],
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Verify the V2-T03 package and baseline, validate WorkloadSpec, "
+            "Verify the package and baseline, validate WorkloadSpec, "
             "and generate deterministic layer firmware data."
         )
     )

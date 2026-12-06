@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""V1-T04 4x4 systolic-array build and verification entry."""
+"""4x4 systolic-array build and verification entry."""
 
 from __future__ import annotations
 
@@ -575,7 +575,7 @@ def check_four_state(build_dir: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Run the V1-T04 systolic-array simulation or four-state check."
+        description="Run the systolic-array simulation or four-state check."
     )
     parser.add_argument("kind", choices=("sim", "sim4"))
     args = parser.parse_args()

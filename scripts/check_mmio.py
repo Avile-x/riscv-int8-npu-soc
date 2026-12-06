@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""V2-T02-B NPU MMIO gate: unit (Verilator 2-state + Icarus 4-state + Yosys),
-firmware structural checks and real-Ibex system co-verification."""
+"""Check NPU MMIO with Verilator, Icarus and Yosys. The system test
+builds and checks the firmware before running it on Ibex."""
 
 from __future__ import annotations
 
@@ -1389,7 +1389,7 @@ def _validate_driver_sequence(
     if len(fences) != 2:
         raise MmioFailure(
             f"{label}: {func}: expected exactly two fence instructions "
-            f"(spec §10.6), got {len(fences)}"
+            f"for the MMIO access, got {len(fences)}"
         )
     first, second = fences
     head = [_sig(event) for event in events[:first]]
@@ -1497,7 +1497,7 @@ def _is_fence(event: _Event) -> bool:
 
 
 def _legal_prefix(func: str, events: list[_Event]) -> bool:
-    """True when ``events`` is a prefix of the legal §10.6 sequence.
+    """True when ``events`` is a prefix of the required MMIO fence sequence.
 
     Only used for loop-cut paths: every terminal path must match the full
     sequence exactly or be a legal early exit (a STATUS check followed by
@@ -1601,13 +1601,13 @@ def _validate_driver_paths(
         elif not _legal_prefix(func, events):
             raise MmioFailure(
                 f"{label}: {func}: a reachable control-flow path leaves "
-                "the §10.6 sequence before returning to a loop head; "
+                "the MMIO fence sequence before returning to a loop head; "
                 "fence ordering cannot be proven"
             )
     if full_paths == 0:
         raise MmioFailure(
             f"{label}: {func}: no reachable control-flow path executes "
-            "the complete §10.6 sequence"
+            "the complete MMIO fence sequence"
         )
 
 
